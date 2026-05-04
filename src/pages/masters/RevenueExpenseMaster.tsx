@@ -1,0 +1,181 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Plus, Pencil, Trash2, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { revCodesApi, type RevCode } from "@/lib/api";
+
+const CATEGORIES = ["Revenue", "Cost of Sales", "SG&A", "Direct Cost", "Allocated Cost", "Other"];
+const COST_TYPES = ["Direct", "Allocated", "N/A"];
+
+type FormData = Omit<RevCode, "id">;
+const emptyForm: FormData = { code: "", description: "", type: "revenue", category: "", cost_type: "N/A", active: 1 };
+
+export default function RevenueExpenseMaster() {
+  const qc = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<RevCode | null>(null);
+  const [form, setForm] = useState<FormData>(emptyForm);
+
+  const { data = [], isLoading } = useQuery({
+    queryKey: ["rev_codes", search],
+    queryFn: () => revCodesApi.list(search),
+  });
+
+  const revenue = data.filter((d) => d.type === "revenue");
+  const expense = data.filter((d) => d.type === "expense");
+
+  const createMutation = useMutation({
+    mutationFn: (d: FormData) => revCodesApi.create(d),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["rev_codes"] }); setOpen(false); },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, d }: { id: number; d: Partial<RevCode> }) => revCodesApi.update(id, d),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["rev_codes"] }); setOpen(false); },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => revCodesApi.remove(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rev_codes"] }),
+  });
+
+  const openAdd = (type: RevCode["type"]) => { setEditing(null); setForm({ ...emptyForm, type }); setOpen(true); };
+  const openEdit = (r: RevCode) => {
+    setEditing(r);
+    setForm({ code: r.code, description: r.description, type: r.type, category: r.category, cost_type: r.cost_type, active: r.active });
+    setOpen(true);
+  };
+
+  const handleSave = () => {
+    if (editing) updateMutation.mutate({ id: editing.id, d: form });
+    else createMutation.mutate(form);
+  };
+
+  const isPending = createMutation.isPending || updateMutation.isPending;
+
+  const renderRows = (rows: RevCode[]) =>
+    rows.map((r) => (
+      <TableRow key={r.id}>
+        <TableCell className="font-mono text-sm font-medium">{r.code}</TableCell>
+        <TableCell>{r.description}</TableCell>
+        <TableCell><Badge variant="outline">{r.category}</Badge></TableCell>
+        <TableCell>
+          <Badge className={r.cost_type === "Direct" ? "bg-blue-100 text-blue-800" : r.cost_type === "Allocated" ? "bg-purple-100 text-purple-800" : "bg-gray-100 text-gray-700"}>
+            {r.cost_type}
+          </Badge>
+        </TableCell>
+        <TableCell>
+          <Badge className={r.active ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}>
+            {r.active ? "Active" : "Inactive"}
+          </Badge>
+        </TableCell>
+        <TableCell className="text-right">
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="icon" onClick={() => openEdit(r)}><Pencil className="w-4 h-4" /></Button>
+            <Button variant="ghost" size="icon" className="text-destructive" onClick={() => deleteMutation.mutate(r.id)}><Trash2 className="w-4 h-4" /></Button>
+          </div>
+        </TableCell>
+      </TableRow>
+    ));
+
+  return (
+    <div className="p-6 space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Revenue & Expense Master</h1>
+          <p className="text-muted-foreground text-sm">Manage P&L line item codes for reporting</p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-4 gap-4">
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Revenue Codes</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-green-600">{revenue.length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Expense Codes</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-red-600">{expense.length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total Codes</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Active</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.filter((d) => d.active).length}</p></CardContent></Card>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Search className="w-4 h-4 text-muted-foreground" />
+        <Input placeholder="Search codes or descriptions..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
+      </div>
+
+      {isLoading ? (
+        <div className="p-8 text-center text-muted-foreground text-sm">Loading...</div>
+      ) : (
+        <Tabs defaultValue="revenue">
+          <TabsList>
+            <TabsTrigger value="revenue">Revenue Codes ({revenue.length})</TabsTrigger>
+            <TabsTrigger value="expense">Expense Codes ({expense.length})</TabsTrigger>
+          </TabsList>
+
+          {(["revenue", "expense"] as const).map((tab) => (
+            <TabsContent key={tab} value={tab}>
+              <Card>
+                <CardHeader className="pb-3 flex flex-row items-center justify-between">
+                  <CardTitle className="text-base capitalize">{tab} Codes</CardTitle>
+                  <Button size="sm" onClick={() => openAdd(tab)}>
+                    <Plus className="w-4 h-4 mr-2" />Add {tab === "revenue" ? "Revenue" : "Expense"} Code
+                  </Button>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Code</TableHead>
+                        <TableHead>Description</TableHead>
+                        <TableHead>Category</TableHead>
+                        <TableHead>Cost Type</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {renderRows(tab === "revenue" ? revenue : expense)}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            </TabsContent>
+          ))}
+        </Tabs>
+      )}
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{editing ? "Edit Code" : `Add ${form.type === "revenue" ? "Revenue" : "Expense"} Code`}</DialogTitle></DialogHeader>
+          <div className="grid gap-3 py-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label>Code</Label><Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="REV-LIC" /></div>
+              <div className="space-y-1"><Label>Category</Label>
+                <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
+                  <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                  <SelectContent>{CATEGORIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1"><Label>Description</Label><Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+            <div className="space-y-1"><Label>Cost Type</Label>
+              <Select value={form.cost_type} onValueChange={(v) => setForm({ ...form, cost_type: v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>{COST_TYPES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={handleSave} disabled={isPending}>{editing ? "Save Changes" : "Add Code"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

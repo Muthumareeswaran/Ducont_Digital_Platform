@@ -1,0 +1,181 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Plus, Pencil, Trash2, Search, Upload, Eye } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import { customersApi, type Customer } from "@/lib/api";
+
+const REGIONS = ["APAC", "USA", "IND", "ME", "EU"];
+const INDUSTRIES = ["Consulting", "IT", "Banking", "Aviation", "Manufacturing", "Energy", "Retail", "Healthcare", "Government", "Technology"];
+const COUNTRIES = ["UAE", "USA", "India", "Singapore", "UK", "Saudi Arabia", "Qatar"];
+
+type FormData = Omit<Customer, "id">;
+
+const emptyForm: FormData = { code: "", name: "", industry: "", country: "", region: "", active: 1 };
+
+export default function CustomerMaster() {
+  const qc = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [filterRegion, setFilterRegion] = useState("all");
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Customer | null>(null);
+  const [form, setForm] = useState<FormData>(emptyForm);
+
+  const { data = [], isLoading } = useQuery({
+    queryKey: ["customers", search],
+    queryFn: () => customersApi.list(search),
+  });
+
+  const filtered = filterRegion === "all" ? data : data.filter((c) => c.region === filterRegion);
+
+  const createMutation = useMutation({
+    mutationFn: (d: FormData) => customersApi.create(d),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["customers"] }); setOpen(false); },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, d }: { id: number; d: Partial<Customer> }) => customersApi.update(id, d),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["customers"] }); setOpen(false); },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => customersApi.remove(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["customers"] }),
+  });
+
+  const openAdd = () => { setEditing(null); setForm(emptyForm); setOpen(true); };
+  const openEdit = (c: Customer) => {
+    setEditing(c);
+    setForm({ code: c.code, name: c.name, industry: c.industry, country: c.country, region: c.region, active: c.active });
+    setOpen(true);
+  };
+
+  const handleSave = () => {
+    if (editing) updateMutation.mutate({ id: editing.id, d: form });
+    else createMutation.mutate(form);
+  };
+
+  const isPending = createMutation.isPending || updateMutation.isPending;
+
+  return (
+    <div className="p-6 space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Customer Master</h1>
+          <p className="text-muted-foreground text-sm">Manage customers across all companies and regions</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
+          <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Customer</Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-5 gap-4">
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total Customers</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.length}</p></CardContent></Card>
+        {["ME", "IND", "USA", "APAC"].map((r) => (
+          <Card key={r}><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">{r}</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.filter((c) => c.region === r).length}</p></CardContent></Card>
+        ))}
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center gap-3">
+            <Search className="w-4 h-4 text-muted-foreground" />
+            <Input placeholder="Search by name, code or industry..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
+            <Select value={filterRegion} onValueChange={setFilterRegion}>
+              <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Regions</SelectItem>
+                {REGIONS.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          {isLoading ? (
+            <div className="p-8 text-center text-muted-foreground text-sm">Loading...</div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Code</TableHead>
+                  <TableHead>Customer Name</TableHead>
+                  <TableHead>Industry</TableHead>
+                  <TableHead>Country</TableHead>
+                  <TableHead>Region</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filtered.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell className="font-mono text-sm">{c.code}</TableCell>
+                    <TableCell className="font-medium">{c.name}</TableCell>
+                    <TableCell>{c.industry}</TableCell>
+                    <TableCell>{c.country}</TableCell>
+                    <TableCell><Badge variant="outline">{c.region}</Badge></TableCell>
+                    <TableCell>
+                      <Badge className={c.active ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}>
+                        {c.active ? "Active" : "Inactive"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" size="icon"><Eye className="w-4 h-4" /></Button>
+                        <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="w-4 h-4" /></Button>
+                        <Button variant="ghost" size="icon" className="text-destructive" onClick={() => deleteMutation.mutate(c.id)}><Trash2 className="w-4 h-4" /></Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{editing ? "Edit Customer" : "Add Customer"}</DialogTitle></DialogHeader>
+          <div className="grid gap-3 py-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label>Customer Code</Label><Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="CUST-001" /></div>
+              <div className="space-y-1"><Label>Customer Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label>Industry</Label>
+                <Select value={form.industry} onValueChange={(v) => setForm({ ...form, industry: v })}>
+                  <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                  <SelectContent>{INDUSTRIES.map((i) => <SelectItem key={i} value={i}>{i}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1"><Label>Country</Label>
+                <Select value={form.country} onValueChange={(v) => setForm({ ...form, country: v })}>
+                  <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                  <SelectContent>{COUNTRIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1"><Label>Region</Label>
+              <Select value={form.region} onValueChange={(v) => setForm({ ...form, region: v })}>
+                <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                <SelectContent>{REGIONS.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={handleSave} disabled={isPending}>{editing ? "Save Changes" : "Add Customer"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

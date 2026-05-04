@@ -1,0 +1,172 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Navy Trust palette */
+    --background: 220 33% 98%;
+    --foreground: 222 47% 11%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+
+    /* Deep navy primary */
+    --primary: 222 60% 16%;
+    --primary-foreground: 210 40% 98%;
+    --primary-glow: 215 50% 35%;
+
+    --secondary: 215 25% 95%;
+    --secondary-foreground: 222 47% 15%;
+
+    --muted: 215 25% 95%;
+    --muted-foreground: 215 16% 47%;
+
+    --accent: 215 35% 94%;
+    --accent-foreground: 222 60% 16%;
+
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 152 60% 38%;
+    --success-foreground: 0 0% 100%;
+
+    --warning: 38 92% 50%;
+    --warning-foreground: 0 0% 100%;
+
+    --info: 211 70% 45%;
+    --info-foreground: 0 0% 100%;
+
+    --gold: 42 65% 52%;
+    --gold-foreground: 222 47% 11%;
+
+    --border: 215 25% 90%;
+    --input: 215 25% 90%;
+    --ring: 215 50% 35%;
+
+    --radius: 0.875rem;
+
+    --sidebar-background: 222 60% 12%;
+    --sidebar-foreground: 215 30% 85%;
+    --sidebar-primary: 215 80% 60%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 222 50% 18%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 222 40% 20%;
+    --sidebar-ring: 215 80% 60%;
+
+    --gradient-primary: linear-gradient(135deg, hsl(222 60% 16%) 0%, hsl(215 50% 35%) 100%);
+    --gradient-subtle: linear-gradient(135deg, hsl(220 33% 98%) 0%, hsl(215 35% 94%) 100%);
+    --gradient-gold: linear-gradient(135deg, hsl(42 65% 52%) 0%, hsl(38 70% 60%) 100%);
+    --gradient-hero: linear-gradient(135deg, hsl(222 60% 12%) 0%, hsl(215 50% 25%) 50%, hsl(211 70% 35%) 100%);
+
+    --shadow-elegant: 0 10px 40px -12px hsl(222 60% 16% / 0.18);
+    --shadow-soft: 0 2px 12px -2px hsl(222 60% 16% / 0.06), 0 4px 24px -8px hsl(222 60% 16% / 0.05);
+    --shadow-glow: 0 0 32px -4px hsl(215 50% 35% / 0.25);
+    --shadow-card: 0 1px 3px hsl(222 60% 16% / 0.04), 0 4px 16px -4px hsl(222 60% 16% / 0.06);
+  }
+
+  .dark {
+    --background: 222 47% 6%;
+    --foreground: 210 40% 96%;
+    --card: 222 47% 9%;
+    --card-foreground: 210 40% 96%;
+    --popover: 222 47% 9%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 215 80% 60%;
+    --primary-foreground: 222 47% 6%;
+    --secondary: 222 35% 14%;
+    --secondary-foreground: 210 40% 96%;
+    --muted: 222 35% 14%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 222 40% 16%;
+    --accent-foreground: 210 40% 96%;
+    --destructive: 0 62% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 222 35% 16%;
+    --input: 222 35% 16%;
+    --ring: 215 80% 60%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    font-family: 'DM Sans', system-ui, sans-serif;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family: 'DM Sans', system-ui, sans-serif;
+    font-feature-settings: "ss01", "cv11";
+  }
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    letter-spacing: -0.02em;
+  }
+}
+
+@layer utilities {
+  .font-display {
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    letter-spacing: -0.02em;
+  }
+  .glass {
+    background: hsl(0 0% 100% / 0.7);
+    @apply backdrop-blur-xl border border-white/40;
+    box-shadow: var(--shadow-soft);
+  }
+  .glass-card {
+    background: hsl(0 0% 100% / 0.85);
+    @apply backdrop-blur-lg border border-white/50 rounded-2xl;
+    box-shadow: var(--shadow-card);
+  }
+  .gradient-primary {
+    background: var(--gradient-primary);
+  }
+  .gradient-subtle {
+    background: var(--gradient-subtle);
+  }
+  .gradient-gold {
+    background: var(--gradient-gold);
+  }
+  .gradient-hero {
+    background: var(--gradient-hero);
+  }
+  .text-gradient-primary {
+    background: var(--gradient-primary);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .shadow-elegant {
+    box-shadow: var(--shadow-elegant);
+  }
+  .shadow-soft {
+    box-shadow: var(--shadow-soft);
+  }
+  .shadow-glow {
+    box-shadow: var(--shadow-glow);
+  }
+  .shadow-card {
+    box-shadow: var(--shadow-card);
+  }
+  .hover-lift {
+    @apply transition-all duration-300 hover:-translate-y-0.5;
+  }
+  .hover-lift:hover {
+    box-shadow: var(--shadow-elegant);
+  }
+  .grid-bg {
+    background-image:
+      linear-gradient(hsl(215 25% 90% / 0.4) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(215 25% 90% / 0.4) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+}

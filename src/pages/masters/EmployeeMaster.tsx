@@ -1,0 +1,196 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Plus, Pencil, Trash2, Search, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import { employeesApi, companiesApi, type Employee } from "@/lib/api";
+
+const DEPARTMENTS = ["Management", "Technology", "Sales", "Finance", "HR", "Marketing", "Operations", "Legal"];
+const CURRENCIES = ["USD", "AED", "INR", "SGD"];
+
+type FormData = {
+  emp_code: string; name: string; company_id: number; department: string;
+  designation: string; cost_per_month: number; currency: string; join_date: string; active: number;
+};
+
+const emptyForm: FormData = {
+  emp_code: "", name: "", company_id: 0, department: "", designation: "",
+  cost_per_month: 0, currency: "USD", join_date: "", active: 1,
+};
+
+export default function EmployeeMaster() {
+  const qc = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [filterCompany, setFilterCompany] = useState<number | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Employee | null>(null);
+  const [form, setForm] = useState<FormData>(emptyForm);
+
+  const { data: companies = [] } = useQuery({ queryKey: ["companies"], queryFn: () => companiesApi.list() });
+
+  const { data = [], isLoading } = useQuery({
+    queryKey: ["employees", search, filterCompany],
+    queryFn: () => employeesApi.list(search, filterCompany),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (d: Omit<Employee, "id" | "company_name">) => employeesApi.create(d),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["employees"] }); setOpen(false); },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, d }: { id: number; d: Partial<Employee> }) => employeesApi.update(id, d),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["employees"] }); setOpen(false); },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => employeesApi.remove(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["employees"] }),
+  });
+
+  const openAdd = () => { setEditing(null); setForm(emptyForm); setOpen(true); };
+  const openEdit = (e: Employee) => {
+    setEditing(e);
+    setForm({ emp_code: e.emp_code, name: e.name, company_id: e.company_id, department: e.department, designation: e.designation, cost_per_month: e.cost_per_month, currency: e.currency, join_date: e.join_date, active: e.active });
+    setOpen(true);
+  };
+
+  const handleSave = () => {
+    if (editing) updateMutation.mutate({ id: editing.id, d: form });
+    else createMutation.mutate(form);
+  };
+
+  const isPending = createMutation.isPending || updateMutation.isPending;
+
+  return (
+    <div className="p-6 space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Employee Master</h1>
+          <p className="text-muted-foreground text-sm">Manage employee records across all companies</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
+          <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Employee</Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-4 gap-4">
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total Employees</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Active</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-green-600">{data.filter((e) => e.active).length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Companies</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{new Set(data.map((e) => e.company_id)).size}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Departments</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{new Set(data.map((e) => e.department)).size}</p></CardContent></Card>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center gap-3">
+            <Search className="w-4 h-4 text-muted-foreground" />
+            <Input placeholder="Search by name, code or department..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
+            <Select value={filterCompany ? String(filterCompany) : "all"} onValueChange={(v) => setFilterCompany(v === "all" ? undefined : +v)}>
+              <SelectTrigger className="w-44"><SelectValue placeholder="All Companies" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Companies</SelectItem>
+                {companies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.code}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          {isLoading ? (
+            <div className="p-8 text-center text-muted-foreground text-sm">Loading...</div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Emp Code</TableHead>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Company</TableHead>
+                  <TableHead>Department</TableHead>
+                  <TableHead>Designation</TableHead>
+                  <TableHead>Monthly Cost</TableHead>
+                  <TableHead>Join Date</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.map((e) => (
+                  <TableRow key={e.id}>
+                    <TableCell className="font-mono text-sm">{e.emp_code}</TableCell>
+                    <TableCell className="font-medium">{e.name}</TableCell>
+                    <TableCell><Badge variant="outline">{e.company_name ?? e.company_id}</Badge></TableCell>
+                    <TableCell>{e.department}</TableCell>
+                    <TableCell>{e.designation}</TableCell>
+                    <TableCell className="tabular-nums">{e.currency} {Number(e.cost_per_month).toLocaleString()}</TableCell>
+                    <TableCell>{e.join_date}</TableCell>
+                    <TableCell>
+                      <Badge className={e.active ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"}>
+                        {e.active ? "Active" : "Inactive"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-2">
+                        <Button variant="ghost" size="icon" onClick={() => openEdit(e)}><Pencil className="w-4 h-4" /></Button>
+                        <Button variant="ghost" size="icon" className="text-destructive" onClick={() => deleteMutation.mutate(e.id)}><Trash2 className="w-4 h-4" /></Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader><DialogTitle>{editing ? "Edit Employee" : "Add Employee"}</DialogTitle></DialogHeader>
+          <div className="grid gap-3 py-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label>Employee Code</Label><Input value={form.emp_code} onChange={(e) => setForm({ ...form, emp_code: e.target.value })} placeholder="EMP-001" /></div>
+              <div className="space-y-1"><Label>Full Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label>Company</Label>
+                <Select value={form.company_id ? String(form.company_id) : ""} onValueChange={(v) => setForm({ ...form, company_id: +v })}>
+                  <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                  <SelectContent>{companies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.code} — {c.name}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1"><Label>Department</Label>
+                <Select value={form.department} onValueChange={(v) => setForm({ ...form, department: v })}>
+                  <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                  <SelectContent>{DEPARTMENTS.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label>Designation</Label><Input value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} /></div>
+              <div className="space-y-1"><Label>Join Date</Label><Input type="date" value={form.join_date} onChange={(e) => setForm({ ...form, join_date: e.target.value })} /></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label>Monthly Cost</Label><Input type="number" value={form.cost_per_month} onChange={(e) => setForm({ ...form, cost_per_month: +e.target.value })} /></div>
+              <div className="space-y-1"><Label>Currency</Label>
+                <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={handleSave} disabled={isPending}>{editing ? "Save Changes" : "Add Employee"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
