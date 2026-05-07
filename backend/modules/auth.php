@@ -65,27 +65,28 @@ function ensureRbacTables(mysqli $db): void {
     $missingNew = $db->query(
         "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='admin' AND designation='Admin Manager' AND menu_id=12"
     )->fetch_assoc()['n'];
+    $hasUpload  = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='admin' AND menu_id=13"
+    )->fetch_assoc()['n'];
     $acount = $db->query("SELECT COUNT(*) AS n FROM role_menu_access")->fetch_assoc()['n'];
 
-    if ((int)$acount === 0 || $wrongRows || (int)$missingNew === 0) {
+    if ((int)$acount === 0 || $wrongRows || (int)$missingNew === 0 || $hasUpload > 0) {
         $db->query("DELETE FROM role_menu_access");
         $db->query("INSERT INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
-            -- Admin Manager: 8 screens, full CRUD
+            -- Admin Manager: 7 screens (no Data Upload), full CRUD
             ('admin','Admin Manager',  1,  0,1,0,0),
             ('admin','Admin Manager',  2,  1,1,1,1),
             ('admin','Admin Manager',  3,  1,1,1,1),
             ('admin','Admin Manager',  4,  1,1,1,1),
             ('admin','Admin Manager',  9,  1,1,1,1),
             ('admin','Admin Manager', 12,  1,1,1,1),
-            ('admin','Admin Manager', 13,  1,1,1,1),
             ('admin','Admin Manager', 14,  1,1,1,1),
-            -- Admin Executive: 7 screens, CR only (no Dashboard)
+            -- Admin Executive: 6 screens, CR only (no Dashboard, no Data Upload)
             ('admin','Admin Executive',  2,  1,1,0,0),
             ('admin','Admin Executive',  3,  1,1,0,0),
             ('admin','Admin Executive',  4,  1,1,0,0),
             ('admin','Admin Executive',  9,  1,1,0,0),
             ('admin','Admin Executive', 12,  1,1,0,0),
-            ('admin','Admin Executive', 13,  1,1,0,0),
             ('admin','Admin Executive', 14,  1,1,0,0),
             -- Finance Manager: 7 screens, full CRUD
             ('finance','Finance Manager',  1,  0,1,0,0),
@@ -127,7 +128,7 @@ function ensureContextTables(mysqli $db): void {
         active TINYINT(1)   NOT NULL DEFAULT 1
     )");
 
-    $db->query("INSERT IGNORE INTO regions (id, name) VALUES
+    $db->query("INSERT IGNORE INTO regions (region_id, region_name) VALUES
         ('ME',   'Middle East'),
         ('IND',  'India'),
         ('USA',  'United States'),
@@ -179,7 +180,7 @@ function ensureUserContext(mysqli $db, int $userId, string $companyIds, string $
         if (strtolower(trim($regionIds)) === 'all') {
             $db->query(
                 "INSERT IGNORE INTO user_regions (user_id, region_id)
-                 SELECT $userId, id FROM regions WHERE active = 1"
+                 SELECT $userId, region_id FROM regions WHERE active = 1"
             );
         } else {
             $rids = array_filter(array_map('trim', explode(',', $regionIds)));
@@ -211,15 +212,15 @@ function fetchAvailableCompanies(mysqli $db, int $userId): array {
 // ─── Fetch available regions for a user ──────────────────────────────────────
 function fetchAvailableRegions(mysqli $db, int $userId): array {
     $res  = $db->query(
-        "SELECT r.id, r.name
+        "SELECT r.region_id, r.region_name
          FROM user_regions ur
-         JOIN regions r ON r.id = ur.region_id
+         JOIN regions r ON r.region_id = ur.region_id
          WHERE ur.user_id = $userId AND r.active = 1
-         ORDER BY r.id"
+         ORDER BY r.region_id"
     );
     $rows = [];
     while ($row = $res->fetch_assoc()) {
-        $rows[] = ['id' => $row['id'], 'name' => $row['name']];
+        $rows[] = ['id' => $row['region_id'], 'name' => $row['region_name']];
     }
     return $rows;
 }

@@ -1,9 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { Navigate } from "react-router-dom";
 import { TrendingUp, DollarSign, Users, Briefcase, ArrowUpRight, Globe } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import { dashboardApi, type DashboardData } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
+import AdminDashboard from "@/components/AdminDashboard";
 
 const REGIONS = ["APAC", "USA", "IND", "ME"];
 
@@ -83,6 +86,13 @@ function buildMatrixData(summary: DashboardData["business_summary"]) {
 }
 
 export default function Dashboard() {
+  const { activeRole, activeDesignation } = useApp();
+
+  if (activeRole === "admin") {
+    if (activeDesignation === "Admin Manager") return <AdminDashboard />;
+    return <Navigate to="/dashboard/masters/company" replace />;
+  }
+
   const { data, isLoading } = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => dashboardApi.get(2025),

@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search, Upload } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Upload, Download, Globe } from "lucide-react";
+import MassUploadModal from "@/components/MassUploadModal";
+import * as XLSX from "xlsx";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -10,33 +12,40 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { employeesApi, companiesApi, type Employee } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
 const DEPARTMENTS = ["Management", "Technology", "Sales", "Finance", "HR", "Marketing", "Operations", "Legal"];
 const CURRENCIES = ["USD", "AED", "INR", "SGD"];
+const DESIGNATIONS = ["Admin Manager", "Admin Executive", "Finance Manager", "Finance Executive", "HR Manager", "HR Executive", "Management"];
+const ROLES = ["admin", "finance", "hr", "management"];
 
 type FormData = {
-  emp_code: string; name: string; company_id: number; department: string;
-  designation: string; cost_per_month: number; currency: string; join_date: string; active: number;
+  emp_code: string; name: string; email: string; company_id: number; department: string;
+  designation: string; role: string; cost_per_month: number; currency: string; join_date: string; active: number;
 };
 
 const emptyForm: FormData = {
-  emp_code: "", name: "", company_id: 0, department: "", designation: "",
-  cost_per_month: 0, currency: "USD", join_date: "", active: 1,
+  emp_code: "", name: "", email: "", company_id: 0, department: "", designation: "",
+  role: "", cost_per_month: 0, currency: "USD", join_date: "", active: 1,
 };
 
 export default function EmployeeMaster() {
   const qc = useQueryClient();
+  const { getPermissions, activeRegion } = useApp();
+  const perm = getPermissions("/dashboard/masters/employee");
+  const activeRegionId = activeRegion?.id ?? '';
   const [search, setSearch] = useState("");
   const [filterCompany, setFilterCompany] = useState<number | undefined>(undefined);
   const [open, setOpen] = useState(false);
+  const [massUpload, setMassUpload] = useState(false);
   const [editing, setEditing] = useState<Employee | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies"], queryFn: () => companiesApi.list() });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId) });
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["employees", search, filterCompany],
-    queryFn: () => employeesApi.list(search, filterCompany),
+    queryKey: ["employees", search, filterCompany, activeRegionId],
+    queryFn: () => employeesApi.list(search, filterCompany, activeRegionId),
   });
 
   const createMutation = useMutation({
@@ -54,10 +63,17 @@ export default function EmployeeMaster() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["employees"] }),
   });
 
+  useEffect(() => {
+    if (!open || editing) return;
+    employeesApi.nextCode().then(({ code }) => {
+      setForm((prev) => ({ ...prev, emp_code: code }));
+    }).catch(() => {});
+  }, [open, editing]);
+
   const openAdd = () => { setEditing(null); setForm(emptyForm); setOpen(true); };
   const openEdit = (e: Employee) => {
     setEditing(e);
-    setForm({ emp_code: e.emp_code, name: e.name, company_id: e.company_id, department: e.department, designation: e.designation, cost_per_month: e.cost_per_month, currency: e.currency, join_date: e.join_date, active: e.active });
+    setForm({ emp_code: e.emp_code, name: e.name, email: e.email ?? "", company_id: e.company_id, department: e.department, designation: e.designation, role: e.role ?? "", cost_per_month: e.cost_per_month, currency: e.currency, join_date: e.join_date, active: e.active });
     setOpen(true);
   };
 
@@ -71,13 +87,32 @@ export default function EmployeeMaster() {
   return (
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Employee Master</h1>
-          <p className="text-muted-foreground text-sm">Manage employee records across all companies</p>
+        <div className="flex items-center gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Employee Master</h1>
+            <p className="text-muted-foreground text-sm">Manage employee records across all companies</p>
+          </div>
+          {activeRegionId && (
+            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-100 dark:border-blue-800">
+              <Globe className="w-3 h-3" />{activeRegionId} only
+            </span>
+          )}
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
-          <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Employee</Button>
+          {perm.can_read && data.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => {
+              const ws = XLSX.utils.json_to_sheet(data.map(({ id: _id, ...r }) => r));
+              const wb = XLSX.utils.book_new();
+              XLSX.utils.book_append_sheet(wb, ws, "Employees");
+              XLSX.writeFile(wb, "employees_export.xlsx");
+            }}><Download className="w-4 h-4 mr-2" />Export</Button>
+          )}
+          {perm.can_create && (
+            <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
+          )}
+          {perm.can_create && (
+            <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Employee</Button>
+          )}
         </div>
       </div>
 
@@ -137,8 +172,12 @@ export default function EmployeeMaster() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(e)}><Pencil className="w-4 h-4" /></Button>
-                        <Button variant="ghost" size="icon" className="text-destructive" onClick={() => deleteMutation.mutate(e.id)}><Trash2 className="w-4 h-4" /></Button>
+                        {perm.can_update && (
+                          <Button variant="ghost" size="icon" onClick={() => openEdit(e)}><Pencil className="w-4 h-4" /></Button>
+                        )}
+                        {perm.can_delete && (
+                          <Button variant="ghost" size="icon" className="text-destructive" onClick={() => { if (confirm("Delete this employee?")) deleteMutation.mutate(e.id); }}><Trash2 className="w-4 h-4" /></Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -154,7 +193,11 @@ export default function EmployeeMaster() {
           <DialogHeader><DialogTitle>{editing ? "Edit Employee" : "Add Employee"}</DialogTitle></DialogHeader>
           <div className="grid gap-3 py-2">
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label>Employee Code</Label><Input value={form.emp_code} onChange={(e) => setForm({ ...form, emp_code: e.target.value })} placeholder="EMP-001" /></div>
+              <div className="space-y-1">
+                <Label>Employee Code</Label>
+                <Input value={form.emp_code} onChange={(e) => setForm({ ...form, emp_code: e.target.value })} placeholder="Auto-generating…" />
+                {!editing && <p className="text-xs text-muted-foreground">Auto-generated · you can override</p>}
+              </div>
               <div className="space-y-1"><Label>Full Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -171,12 +214,23 @@ export default function EmployeeMaster() {
                 </Select>
               </div>
             </div>
+            <div className="space-y-1"><Label>Email</Label><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="Optional" /></div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label>Designation</Label><Input value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} /></div>
-              <div className="space-y-1"><Label>Join Date</Label><Input type="date" value={form.join_date} onChange={(e) => setForm({ ...form, join_date: e.target.value })} /></div>
+              <div className="space-y-1"><Label>Designation</Label>
+                <Select value={form.designation} onValueChange={(v) => setForm({ ...form, designation: v })}>
+                  <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                  <SelectContent>{DESIGNATIONS.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1"><Label>Role</Label>
+                <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v })}>
+                  <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
+                  <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label>Monthly Cost</Label><Input type="number" value={form.cost_per_month} onChange={(e) => setForm({ ...form, cost_per_month: +e.target.value })} /></div>
+              <div className="space-y-1"><Label>Join Date</Label><Input type="date" value={form.join_date} onChange={(e) => setForm({ ...form, join_date: e.target.value })} /></div>
               <div className="space-y-1"><Label>Currency</Label>
                 <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -184,6 +238,7 @@ export default function EmployeeMaster() {
                 </Select>
               </div>
             </div>
+            <div className="space-y-1"><Label>Monthly Salary</Label><Input type="number" value={form.cost_per_month} onChange={(e) => setForm({ ...form, cost_per_month: +e.target.value })} min={0} /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
@@ -191,6 +246,13 @@ export default function EmployeeMaster() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <MassUploadModal
+        module="employees"
+        open={massUpload}
+        onClose={() => setMassUpload(false)}
+        onSuccess={() => qc.invalidateQueries({ queryKey: ["employees"] })}
+      />
     </div>
   );
 }

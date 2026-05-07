@@ -1,6 +1,97 @@
 <?php
 $db = getDB();
 
+// ─── Admin Dashboard endpoint ────────────────────────────────────────────────
+if ($method === 'GET' && ($action ?? '') === 'admin') {
+
+    $region = strtoupper(trim($_GET['region'] ?? 'ALL'));
+    $rClause_co  = ($region === 'ALL') ? "1=1" : "region = '" . $db->real_escape_string($region) . "'";
+    $rClause_cu  = ($region === 'ALL') ? "1=1" : "region = '" . $db->real_escape_string($region) . "'";
+    $rClause_emp = ($region === 'ALL') ? "1=1" : "c.region = '" . $db->real_escape_string($region) . "'";
+    $rClause_prj = ($region === 'ALL') ? "1=1" : "co.region = '" . $db->real_escape_string($region) . "'";
+
+    // KPI counts (region-scoped)
+    $companies_kpi = (int)$db->query("SELECT COUNT(*) AS n FROM companies WHERE active=1 AND $rClause_co")->fetch_assoc()['n'];
+    $customers_kpi = (int)$db->query("SELECT COUNT(*) AS n FROM customers WHERE active=1 AND $rClause_cu")->fetch_assoc()['n'];
+    $employees_kpi = (int)$db->query("SELECT COUNT(*) AS n FROM employees e LEFT JOIN companies c ON c.id=e.company_id WHERE e.active=1 AND $rClause_emp")->fetch_assoc()['n'];
+    $projects_kpi  = (int)$db->query("SELECT COUNT(*) AS n FROM projects p LEFT JOIN companies co ON co.id=p.company_id WHERE p.status='active' AND $rClause_prj")->fetch_assoc()['n'];
+
+    // KPI subtitles
+    $regions_count = (int)$db->query("SELECT COUNT(DISTINCT region) AS n FROM companies WHERE active=1 AND $rClause_co")->fetch_assoc()['n'];
+    $new_this_month = (int)$db->query("SELECT COUNT(*) AS n FROM customers WHERE active=1 AND $rClause_cu AND MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())")->fetch_assoc()['n'];
+    $departments_count = (int)$db->query("SELECT COUNT(DISTINCT e.department) AS n FROM employees e LEFT JOIN companies c ON c.id=e.company_id WHERE e.active=1 AND $rClause_emp")->fetch_assoc()['n'];
+    $on_hold_count = (int)$db->query("SELECT COUNT(*) AS n FROM projects p LEFT JOIN companies co ON co.id=p.company_id WHERE p.status='on-hold' AND $rClause_prj")->fetch_assoc()['n'];
+
+    // Chart 1: Employee count per company (region-scoped)
+    $emp_by_company = [];
+    $r1 = $db->query(
+        "SELECT c.name AS company_name, COUNT(e.id) AS employee_count
+         FROM companies c
+         LEFT JOIN employees e ON e.company_id = c.id AND e.active = 1
+         WHERE $rClause_co
+         GROUP BY c.id, c.name
+         ORDER BY employee_count DESC"
+    );
+    while ($row = $r1->fetch_assoc()) $emp_by_company[] = $row;
+
+    // Chart 2: Project status breakdown (region-scoped)
+    $project_status = [];
+    $r2 = $db->query(
+        "SELECT p.status AS name, COUNT(*) AS value FROM projects p LEFT JOIN companies co ON co.id=p.company_id WHERE $rClause_prj GROUP BY p.status ORDER BY value DESC"
+    );
+    while ($row = $r2->fetch_assoc()) {
+        $project_status[] = ['name' => $row['name'], 'value' => (int)$row['value']];
+    }
+
+    // Chart 3: Monthly onboarding (region-scoped)
+    $onboarding_raw = [];
+    $r3 = $db->query(
+        "SELECT DATE_FORMAT(e.join_date,'%Y-%m') AS month_key, COUNT(*) AS cnt
+         FROM employees e LEFT JOIN companies c ON c.id=e.company_id
+         WHERE e.join_date >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH) AND $rClause_emp
+         GROUP BY month_key ORDER BY month_key"
+    );
+    while ($row = $r3->fetch_assoc()) $onboarding_raw[$row['month_key']] = (int)$row['cnt'];
+    $onboarding = [];
+    for ($i = 11; $i >= 0; $i--) {
+        $key = date('Y-m', strtotime("-$i months"));
+        $onboarding[] = ['month' => date('M Y', strtotime("-$i months")), 'joiners' => $onboarding_raw[$key] ?? 0];
+    }
+
+    // Summary: role × designation CRUD table
+    $menu_summary = [];
+    $r4 = $db->query(
+        "SELECT role AS role_name, designation AS designation_name,
+                COUNT(*) AS total_screens,
+                SUM(can_create) AS screens_create,
+                SUM(can_read)   AS screens_read,
+                SUM(can_update) AS screens_update,
+                SUM(can_delete) AS screens_delete
+         FROM role_menu_access
+         GROUP BY role, designation
+         ORDER BY role, designation"
+    );
+    while ($row = $r4->fetch_assoc()) $menu_summary[] = $row;
+
+    success([
+        'kpi' => [
+            'companies'      => $companies_kpi,
+            'customers'      => $customers_kpi,
+            'employees'      => $employees_kpi,
+            'projects'       => $projects_kpi,
+            'regions_count'  => $regions_count,
+            'new_this_month' => $new_this_month,
+            'departments'    => $departments_count,
+            'on_hold'        => $on_hold_count,
+        ],
+        'emp_by_company' => $emp_by_company,
+        'project_status' => $project_status,
+        'onboarding'     => $onboarding,
+        'menu_summary'   => $menu_summary,
+    ]);
+}
+
+// ─── Finance Dashboard endpoint ───────────────────────────────────────────────
 if ($method === 'GET') {
     $fy_year = isset($_GET['fy_year']) ? (int)$_GET['fy_year'] : 2025;
 

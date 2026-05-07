@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Eye, Search } from "lucide-react";
+import { Plus, Pencil, Trash2, Eye, Search, Upload, Download, Globe } from "lucide-react";
+import MassUploadModal from "@/components/MassUploadModal";
+import * as XLSX from "xlsx";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -10,22 +12,35 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { projectsApi, companiesApi, customersApi, type Project } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
-const LOBS = ["FSM", "Consulting", "Services", "Products"];
-const STATUSES = ["active", "planning", "on_hold", "completed"];
+const LOBS = ["Service", "Product", "Consulting", "FSM"];
+const STATUSES = ["active", "on-hold", "completed", "cancelled"];
 const CURRENCIES = ["USD", "AED", "INR", "SGD"];
 
 type FormData = {
   project_code: string; name: string; company_id: number; customer_id: number;
   lob: string; contract_id: number | null; budget: number; currency: string;
-  start_date: string; end_date: string; status: string; project_manager: string;
+  start_date: string; end_date: string; duration: string; status: string; project_manager: string;
 };
 
 const emptyForm: FormData = {
   project_code: "", name: "", company_id: 0, customer_id: 0, lob: "FSM",
   contract_id: null, budget: 0, currency: "USD", start_date: "", end_date: "",
-  status: "planning", project_manager: "",
+  duration: "", status: "active", project_manager: "",
 };
+
+function calcDuration(start: string, end: string): string {
+  if (!start || !end) return "";
+  const s = new Date(start), e = new Date(end);
+  const months = (e.getFullYear() - s.getFullYear()) * 12 + (e.getMonth() - s.getMonth());
+  if (months <= 0) return "";
+  if (months >= 12) {
+    const y = Math.floor(months / 12), m = months % 12;
+    return `${y} year${y > 1 ? "s" : ""}${m > 0 ? ` ${m} months` : ""}`;
+  }
+  return `${months} months`;
+}
 
 const statusColor = (s: string) => ({
   active: "bg-green-100 text-green-800",
@@ -39,17 +54,21 @@ const fmt = (n: number, cur: string) =>
 
 export default function ProjectMaster() {
   const qc = useQueryClient();
+  const { getPermissions, activeRegion } = useApp();
+  const perm = getPermissions("/dashboard/projects/master");
+  const activeRegionId = activeRegion?.id ?? '';
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
   const [open, setOpen] = useState(false);
+  const [massUpload, setMassUpload] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies"], queryFn: () => companiesApi.list() });
-  const { data: customers = [] } = useQuery({ queryKey: ["customers"], queryFn: () => customersApi.list() });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId) });
+  const { data: customers = [] } = useQuery({ queryKey: ["customers", activeRegionId], queryFn: () => customersApi.list('', activeRegionId) });
   const { data = [], isLoading } = useQuery({
-    queryKey: ["projects", search],
-    queryFn: () => projectsApi.list(search),
+    queryKey: ["projects", search, activeRegionId],
+    queryFn: () => projectsApi.list(search, activeRegionId),
   });
 
   const filtered = filterStatus === "all" ? data : data.filter((p) => p.status?.toLowerCase() === filterStatus);
@@ -64,10 +83,22 @@ export default function ProjectMaster() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["projects"] }); setOpen(false); },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => projectsApi.remove(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
+  });
+
+  useEffect(() => {
+    if (!open || editing) return;
+    projectsApi.nextCode().then(({ code }) => {
+      setForm((prev) => ({ ...prev, project_code: code }));
+    }).catch(() => {});
+  }, [open, editing]);
+
   const openAdd = () => { setEditing(null); setForm(emptyForm); setOpen(true); };
   const openEdit = (p: Project) => {
     setEditing(p);
-    setForm({ project_code: p.project_code, name: p.name, company_id: p.company_id, customer_id: p.customer_id, lob: p.lob, contract_id: p.contract_id, budget: p.budget, currency: p.currency, start_date: p.start_date, end_date: p.end_date, status: p.status, project_manager: p.project_manager });
+    setForm({ project_code: p.project_code, name: p.name, company_id: p.company_id, customer_id: p.customer_id, lob: p.lob, contract_id: p.contract_id, budget: p.budget, currency: p.currency, start_date: p.start_date, end_date: p.end_date, duration: p.duration ?? "", status: p.status, project_manager: p.project_manager });
     setOpen(true);
   };
 
@@ -81,11 +112,33 @@ export default function ProjectMaster() {
   return (
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Project Master</h1>
-          <p className="text-muted-foreground text-sm">Manage projects by company with cross-company reference support</p>
+        <div className="flex items-center gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Project Master</h1>
+            <p className="text-muted-foreground text-sm">Manage projects by company with cross-company reference support</p>
+          </div>
+          {activeRegionId && (
+            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-100 dark:border-blue-800">
+              <Globe className="w-3 h-3" />{activeRegionId} only
+            </span>
+          )}
         </div>
-        <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />New Project</Button>
+        <div className="flex gap-2">
+          {perm.can_read && filtered.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => {
+              const ws = XLSX.utils.json_to_sheet(filtered.map(({ id: _id, ...r }) => r));
+              const wb = XLSX.utils.book_new();
+              XLSX.utils.book_append_sheet(wb, ws, "Projects");
+              XLSX.writeFile(wb, "projects_export.xlsx");
+            }}><Download className="w-4 h-4 mr-2" />Export</Button>
+          )}
+          {perm.can_create && (
+            <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
+          )}
+          {perm.can_create && (
+            <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />New Project</Button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-4 gap-4">
@@ -140,8 +193,12 @@ export default function ProjectMaster() {
                     <TableCell><Badge className={statusColor(p.status)}>{p.status}</Badge></TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon"><Eye className="w-4 h-4" /></Button>
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(p)}><Pencil className="w-4 h-4" /></Button>
+                        {perm.can_update && (
+                          <Button variant="ghost" size="icon" onClick={() => openEdit(p)}><Pencil className="w-4 h-4" /></Button>
+                        )}
+                        {perm.can_delete && (
+                          <Button variant="ghost" size="icon" className="text-destructive" onClick={() => { if (confirm("Delete this project?")) deleteMutation.mutate(p.id); }}><Trash2 className="w-4 h-4" /></Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -157,7 +214,11 @@ export default function ProjectMaster() {
           <DialogHeader><DialogTitle>{editing ? "Edit Project" : "New Project"}</DialogTitle></DialogHeader>
           <div className="grid gap-3 py-2">
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label>Project Code</Label><Input value={form.project_code} onChange={(e) => setForm({ ...form, project_code: e.target.value })} placeholder="PRJ-001" /></div>
+              <div className="space-y-1">
+                <Label>Project Code</Label>
+                <Input value={form.project_code} onChange={(e) => setForm({ ...form, project_code: e.target.value })} placeholder="Auto-generating…" />
+                {!editing && <p className="text-xs text-muted-foreground">Auto-generated · you can override</p>}
+              </div>
               <div className="space-y-1"><Label>Status</Label>
                 <Select value={form.status} onValueChange={(v) => setForm({ ...form, status: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -199,9 +260,10 @@ export default function ProjectMaster() {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label>Start Date</Label><Input type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} /></div>
-              <div className="space-y-1"><Label>End Date</Label><Input type="date" value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} /></div>
+              <div className="space-y-1"><Label>Start Date</Label><Input type="date" value={form.start_date} onChange={(e) => { const s = e.target.value; setForm((f) => ({ ...f, start_date: s, duration: calcDuration(s, f.end_date) })); }} /></div>
+              <div className="space-y-1"><Label>End Date</Label><Input type="date" value={form.end_date} onChange={(e) => { const en = e.target.value; setForm((f) => ({ ...f, end_date: en, duration: calcDuration(f.start_date, en) })); }} /></div>
             </div>
+            <div className="space-y-1"><Label>Duration</Label><Input value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} placeholder="Auto-calculated or enter manually" /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
@@ -209,6 +271,13 @@ export default function ProjectMaster() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <MassUploadModal
+        module="projects"
+        open={massUpload}
+        onClose={() => setMassUpload(false)}
+        onSuccess={() => qc.invalidateQueries({ queryKey: ["projects"] })}
+      />
     </div>
   );
 }

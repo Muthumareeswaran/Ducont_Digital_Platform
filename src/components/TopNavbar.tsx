@@ -1,11 +1,10 @@
-import { useApp, countries } from "@/contexts/AppContext";
+import { useApp } from "@/contexts/AppContext";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Bell, ChevronDown, LogOut, MapPin, RefreshCw, Search, Settings, User } from "lucide-react";
+import { Bell, ChevronDown, LogOut, MapPin, RefreshCw, Settings, User } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 
@@ -15,7 +14,6 @@ function capitalize(s: string) {
 
 const TopNavbar = () => {
   const {
-    country, setCountry,
     currentUser,
     activeRole, activeDesignation,
     allRoles,
@@ -63,13 +61,6 @@ const TopNavbar = () => {
     <header className="h-16 border-b border-border bg-card/80 backdrop-blur-xl flex items-center justify-between px-4 sm:px-6 sticky top-0 z-30">
       <div className="flex items-center gap-3 flex-1">
         <SidebarTrigger className="text-muted-foreground hover:text-foreground hidden md:flex" />
-        <div className="hidden md:flex items-center relative max-w-sm flex-1">
-          <Search className="w-4 h-4 absolute left-3 text-muted-foreground" />
-          <Input
-            placeholder="Search anything..."
-            className="pl-9 h-9 bg-muted/40 border-transparent focus-visible:bg-card focus-visible:border-border"
-          />
-        </div>
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
@@ -118,20 +109,6 @@ const TopNavbar = () => {
             </button>
           </div>
         ) : null}
-
-        {/* ── Country Switcher ─────────────────────────────── */}
-        <Select value={country.code} onValueChange={(v) => setCountry(countries.find((c) => c.code === v)!)}>
-          <SelectTrigger className="w-auto h-9 text-xs gap-1">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {countries.map((c) => (
-              <SelectItem key={c.code} value={c.code}>
-                {c.flag} {c.name} · {c.currency}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
 
         {/* ── Notifications ───────────────────────────────── */}
         <button className="relative p-2 rounded-lg hover:bg-muted transition-colors" aria-label="Notifications">
