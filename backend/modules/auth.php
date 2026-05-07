@@ -128,7 +128,7 @@ function ensureContextTables(mysqli $db): void {
         active TINYINT(1)   NOT NULL DEFAULT 1
     )");
 
-    $db->query("INSERT IGNORE INTO regions (region_id, region_name) VALUES
+    $db->query("INSERT IGNORE INTO regions (id, name) VALUES
         ('ME',   'Middle East'),
         ('IND',  'India'),
         ('USA',  'United States'),
@@ -180,7 +180,7 @@ function ensureUserContext(mysqli $db, int $userId, string $companyIds, string $
         if (strtolower(trim($regionIds)) === 'all') {
             $db->query(
                 "INSERT IGNORE INTO user_regions (user_id, region_id)
-                 SELECT $userId, region_id FROM regions WHERE active = 1"
+                 SELECT $userId, id FROM regions WHERE active = 1"
             );
         } else {
             $rids = array_filter(array_map('trim', explode(',', $regionIds)));
@@ -212,11 +212,11 @@ function fetchAvailableCompanies(mysqli $db, int $userId): array {
 // ─── Fetch available regions for a user ──────────────────────────────────────
 function fetchAvailableRegions(mysqli $db, int $userId): array {
     $res  = $db->query(
-        "SELECT r.region_id, r.region_name
+        "SELECT r.id AS region_id, r.name AS region_name
          FROM user_regions ur
-         JOIN regions r ON r.region_id = ur.region_id
+         JOIN regions r ON r.id = ur.region_id
          WHERE ur.user_id = $userId AND r.active = 1
-         ORDER BY r.region_id"
+         ORDER BY r.id"
     );
     $rows = [];
     while ($row = $res->fetch_assoc()) {

@@ -10,20 +10,20 @@ type Module = "companies" | "customers" | "employees" | "projects";
 
 const TEMPLATES: Record<Module, { headers: string[]; sample: Record<string, string> }> = {
   companies: {
-    headers: ["code", "name", "lob", "country", "region", "transaction_currency", "reporting_currency"],
-    sample:  { code: "DCT-CON-IND", name: "Ducont India", lob: "Consulting", country: "India", region: "IND", transaction_currency: "INR", reporting_currency: "USD" },
+    headers: ["name", "lob", "country", "region", "transaction_currency", "reporting_currency"],
+    sample:  { name: "Ducont India", lob: "Consulting", country: "India", region: "IND", transaction_currency: "INR", reporting_currency: "USD" },
   },
   customers: {
-    headers: ["code", "name", "industry", "country", "region"],
-    sample:  { code: "CUST-001", name: "Sample Corp", industry: "IT", country: "UAE", region: "UAE" },
+    headers: ["name", "industry", "country", "region"],
+    sample:  { name: "Sample Corp", industry: "IT", country: "UAE", region: "UAE" },
   },
   employees: {
-    headers: ["emp_code", "name", "email", "company_id", "department", "designation", "role", "cost_per_month", "currency", "join_date"],
-    sample:  { emp_code: "EMP-001", name: "John Doe", email: "john@example.com", company_id: "1", department: "Technology", designation: "Admin Executive", role: "admin", cost_per_month: "5000", currency: "USD", join_date: "2024-01-01" },
+    headers: ["name", "email", "company_id", "department", "designation", "role", "cost_per_month", "currency", "join_date"],
+    sample:  { name: "John Doe", email: "john@example.com", company_id: "1", department: "Technology", designation: "Admin Executive", role: "admin", cost_per_month: "5000", currency: "USD", join_date: "2024-01-01" },
   },
   projects: {
-    headers: ["project_code", "name", "company_id", "customer_id", "lob", "budget", "currency", "start_date", "end_date", "status", "project_manager"],
-    sample:  { project_code: "PROJ-001", name: "Project Alpha", company_id: "1", customer_id: "1", lob: "FSM", budget: "100000", currency: "USD", start_date: "2024-01-01", end_date: "2024-12-31", status: "active", project_manager: "Jane Smith" },
+    headers: ["name", "company_id", "customer_id", "lob", "budget", "currency", "start_date", "end_date", "status", "project_manager"],
+    sample:  { name: "Project Alpha", company_id: "1", customer_id: "1", lob: "FSM", budget: "100000", currency: "USD", start_date: "2024-01-01", end_date: "2024-12-31", status: "active", project_manager: "Jane Smith" },
   },
 };
 
@@ -96,13 +96,17 @@ export default function MassUploadModal({ module, open, onClose, onSuccess }: Pr
       const rowNumber = i + 2;
       try {
         if (module === "companies") {
-          await companiesApi.create({ code: r.code, name: r.name, lob: r.lob, country: r.country, region: r.region, transaction_currency: r.transaction_currency, reporting_currency: r.reporting_currency, active: 1 });
+          const { code } = await companiesApi.nextCode(r.name, r.lob, r.region);
+          await companiesApi.create({ code, name: r.name, lob: r.lob, country: r.country, region: r.region, transaction_currency: r.transaction_currency, reporting_currency: r.reporting_currency, active: 1 });
         } else if (module === "customers") {
-          await customersApi.create({ code: r.code, name: r.name, industry: r.industry, country: r.country, region: r.region, active: 1 });
+          const { code } = await customersApi.nextCode();
+          await customersApi.create({ code, name: r.name, industry: r.industry, country: r.country, region: r.region, active: 1 });
         } else if (module === "employees") {
-          await employeesApi.create({ emp_code: r.emp_code, name: r.name, email: r.email, company_id: +r.company_id, department: r.department, designation: r.designation, role: r.role, cost_per_month: +r.cost_per_month, currency: r.currency, join_date: r.join_date, active: 1 });
+          const { code: emp_code } = await employeesApi.nextCode();
+          await employeesApi.create({ emp_code, name: r.name, email: r.email, company_id: +r.company_id, department: r.department, designation: r.designation, role: r.role, cost_per_month: +r.cost_per_month, currency: r.currency, join_date: r.join_date, active: 1 });
         } else if (module === "projects") {
-          await projectsApi.create({ project_code: r.project_code, name: r.name, company_id: +r.company_id, customer_id: +r.customer_id, lob: r.lob, contract_id: null, budget: +r.budget, currency: r.currency, start_date: r.start_date, end_date: r.end_date, duration: "", status: r.status, project_manager: r.project_manager });
+          const { code: project_code } = await projectsApi.nextCode();
+          await projectsApi.create({ project_code, name: r.name, company_id: +r.company_id, customer_id: +r.customer_id, lob: r.lob, contract_id: null, budget: +r.budget, currency: r.currency, start_date: r.start_date, end_date: r.end_date, duration: "", status: r.status, project_manager: r.project_manager });
         }
         inserted++;
       } catch (err) {

@@ -91,9 +91,11 @@ export default function AdminDashboard() {
   const shortenCompanyName = (name: string): string =>
     name
       .replace('(Middle East)', '(ME)')
+      .replace('Middle East', 'ME')
       .replace('(India)', '(IND)')
       .replace('(United States)', '(USA)')
-      .replace('(Singapore)', '(SGP)');
+      .replace('(Singapore)', '(SGP)')
+      .trim();
 
   const chartData = emp_by_company.map(d => ({
     ...d,
@@ -192,12 +194,16 @@ export default function AdminDashboard() {
             <p className="text-sm text-muted-foreground mt-0.5">Platform administration overview</p>
           </div>
           {activeRegionId && (
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-100 dark:border-blue-800">
+            <span
+              data-html2canvas-ignore="true"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-100 dark:border-blue-800"
+            >
               <Globe className="w-3 h-3" />{activeRegionId} only
             </span>
           )}
         </div>
         <button
+          data-html2canvas-ignore="true"
           onClick={handleDownloadPDF}
           disabled={isDownloading}
           className={`flex items-center gap-2 h-9 px-4 rounded-lg text-sm font-semibold border border-border bg-white transition-colors print:hidden
@@ -227,17 +233,46 @@ export default function AdminDashboard() {
             <CardTitle className="text-sm font-semibold">Employees by Company</CardTitle>
           </CardHeader>
           <CardContent>
-            <ResponsiveContainer width="100%" height={300}>
+            <ResponsiveContainer width="100%" height={Math.max(220, chartData.length * 44)}>
               <BarChart
                 layout="vertical"
                 data={chartData}
-                margin={{ top: 4, right: 40, bottom: 4, left: 180 }}
+                margin={{ top: 8, right: 40, left: 0, bottom: 8 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 10 }} allowDecimals={false} />
-                <YAxis type="category" dataKey="display_name" width={175} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Bar dataKey="employee_count" name="Employees" fill={ACCENT.blue} radius={[0,3,3,0]} />
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
+                <XAxis
+                  type="number"
+                  allowDecimals={false}
+                  tick={{ fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="display_name"
+                  width={200}
+                  tick={{ fontSize: 12, fill: '#64748b', textAnchor: 'end' }}
+                  tickLine={false}
+                  axisLine={false}
+                  interval={0}
+                />
+                <Tooltip
+                  formatter={(value: number) => [`${value} employees`, 'Count']}
+                  cursor={{ fill: 'rgba(99,102,241,0.05)' }}
+                />
+                <Bar
+                  dataKey="employee_count"
+                  name="Employees"
+                  fill={ACCENT.blue}
+                  radius={[0, 4, 4, 0]}
+                  maxBarSize={32}
+                  label={{
+                    position: 'right',
+                    fontSize: 11,
+                    fill: '#64748b',
+                    formatter: (v: number) => v > 0 ? v : '',
+                  }}
+                />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
@@ -250,23 +285,41 @@ export default function AdminDashboard() {
           </CardHeader>
           <CardContent className="flex items-center justify-center">
             {hasProjectData ? (
-              <ResponsiveContainer width="100%" height={300}>
+              <ResponsiveContainer width="100%" height={260}>
                 <PieChart>
                   <Pie
                     data={project_status}
+                    cx="50%"
+                    cy="45%"
+                    outerRadius={100}
+                    innerRadius={58}
                     dataKey="value"
                     nameKey="name"
-                    cx="50%" cy="45%"
-                    innerRadius={60} outerRadius={95}
-                    label={({ name, percent }) => percent > 0.05 ? `${(percent * 100).toFixed(0)}%` : ""}
-                    labelLine={false}
+                    paddingAngle={project_status.length > 1 ? 3 : 0}
+                    strokeWidth={0}
                   >
                     {project_status.map((entry, i) => (
                       <Cell key={i} fill={STATUS_COLORS[entry.name] ?? "#94a3b8"} />
                     ))}
                   </Pie>
-                  <Legend />
-                  <Tooltip formatter={(v) => [`${v} projects`, ""]} />
+                  <Tooltip
+                    formatter={(value: number, name: string) => [
+                      `${value} project${value !== 1 ? 's' : ''}`,
+                      name.charAt(0).toUpperCase() + name.slice(1),
+                    ]}
+                  />
+                  <Legend
+                    layout="horizontal"
+                    verticalAlign="bottom"
+                    align="center"
+                    iconType="circle"
+                    iconSize={10}
+                    formatter={(value) => (
+                      <span style={{ fontSize: 12, color: '#64748b', textTransform: 'capitalize' }}>
+                        {value}
+                      </span>
+                    )}
+                  />
                 </PieChart>
               </ResponsiveContainer>
             ) : (
@@ -291,7 +344,7 @@ export default function AdminDashboard() {
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="month" tick={{ fontSize: 11 }} tickFormatter={(m) => m.slice(0, 6)} />
+              <XAxis dataKey="month" tick={{ fontSize: 10 }} tickFormatter={(m) => m.slice(0, 3)} axisLine={false} tickLine={false} />
               <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
               <Tooltip formatter={(v) => [`${v} new joiners`, "Onboarding"]} labelStyle={{ fontWeight: 600 }} />
               <Area type="monotone" dataKey="joiners" stroke={ACCENT.purple} strokeWidth={2.5} fill="url(#onboardGrad)" name="New Joiners" />

@@ -4,61 +4,94 @@ $db = getDB();
 // ─── Admin Dashboard endpoint ────────────────────────────────────────────────
 if ($method === 'GET' && ($action ?? '') === 'admin') {
 
-    $region = strtoupper(trim($_GET['region'] ?? 'ALL'));
-    $rClause_co  = ($region === 'ALL') ? "1=1" : "region = '" . $db->real_escape_string($region) . "'";
-    $rClause_cu  = ($region === 'ALL') ? "1=1" : "region = '" . $db->real_escape_string($region) . "'";
-    $rClause_emp = ($region === 'ALL') ? "1=1" : "c.region = '" . $db->real_escape_string($region) . "'";
-    $rClause_prj = ($region === 'ALL') ? "1=1" : "co.region = '" . $db->real_escape_string($region) . "'";
+    // Normalise: 'all' means no filter; otherwise keep the region code as-is (e.g. 'ME','IND')
+    $rawRegion = strtoupper(trim($_GET['region'] ?? ''));
+    $r = ($rawRegion === '' || $rawRegion === 'ALL') ? 'all' : $rawRegion;
 
-    // KPI counts (region-scoped)
-    $companies_kpi = (int)$db->query("SELECT COUNT(*) AS n FROM companies WHERE active=1 AND $rClause_co")->fetch_assoc()['n'];
-    $customers_kpi = (int)$db->query("SELECT COUNT(*) AS n FROM customers WHERE active=1 AND $rClause_cu")->fetch_assoc()['n'];
-    $employees_kpi = (int)$db->query("SELECT COUNT(*) AS n FROM employees e LEFT JOIN companies c ON c.id=e.company_id WHERE e.active=1 AND $rClause_emp")->fetch_assoc()['n'];
-    $projects_kpi  = (int)$db->query("SELECT COUNT(*) AS n FROM projects p LEFT JOIN companies co ON co.id=p.company_id WHERE p.status='active' AND $rClause_prj")->fetch_assoc()['n'];
+    // ── KPI counts — always region-scoped via prepared statements ────────────
+    $stmt = $db->prepare("SELECT COUNT(*) AS n FROM companies WHERE active=1 AND (? = 'all' OR region = ?)");
+    $stmt->bind_param('ss', $r, $r); $stmt->execute();
+    $companies_kpi = (int)$stmt->get_result()->fetch_assoc()['n'];
 
-    // KPI subtitles
-    $regions_count = (int)$db->query("SELECT COUNT(DISTINCT region) AS n FROM companies WHERE active=1 AND $rClause_co")->fetch_assoc()['n'];
-    $new_this_month = (int)$db->query("SELECT COUNT(*) AS n FROM customers WHERE active=1 AND $rClause_cu AND MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())")->fetch_assoc()['n'];
-    $departments_count = (int)$db->query("SELECT COUNT(DISTINCT e.department) AS n FROM employees e LEFT JOIN companies c ON c.id=e.company_id WHERE e.active=1 AND $rClause_emp")->fetch_assoc()['n'];
-    $on_hold_count = (int)$db->query("SELECT COUNT(*) AS n FROM projects p LEFT JOIN companies co ON co.id=p.company_id WHERE p.status='on-hold' AND $rClause_prj")->fetch_assoc()['n'];
+    $stmt = $db->prepare("SELECT COUNT(*) AS n FROM customers WHERE active=1 AND (? = 'all' OR region = ?)");
+    $stmt->bind_param('ss', $r, $r); $stmt->execute();
+    $customers_kpi = (int)$stmt->get_result()->fetch_assoc()['n'];
 
-    // Chart 1: Employee count per company (region-scoped)
+    $stmt = $db->prepare("SELECT COUNT(*) AS n FROM employees e LEFT JOIN companies c ON c.id=e.company_id WHERE e.active=1 AND (? = 'all' OR c.region = ?)");
+    $stmt->bind_param('ss', $r, $r); $stmt->execute();
+    $employees_kpi = (int)$stmt->get_result()->fetch_assoc()['n'];
+
+    $stmt = $db->prepare("SELECT COUNT(*) AS n FROM projects p LEFT JOIN companies co ON co.id=p.company_id WHERE p.status='active' AND (? = 'all' OR co.region = ?)");
+    $stmt->bind_param('ss', $r, $r); $stmt->execute();
+    $projects_kpi = (int)$stmt->get_result()->fetch_assoc()['n'];
+
+    // ── KPI subtitles ─────────────────────────────────────────────────────────
+    $stmt = $db->prepare("SELECT COUNT(DISTINCT region) AS n FROM companies WHERE active=1 AND (? = 'all' OR region = ?)");
+    $stmt->bind_param('ss', $r, $r); $stmt->execute();
+    $regions_count = (int)$stmt->get_result()->fetch_assoc()['n'];
+
+    $stmt = $db->prepare("SELECT COUNT(*) AS n FROM customers WHERE active=1 AND (? = 'all' OR region = ?) AND MONTH(created_at)=MONTH(CURDATE()) AND YEAR(created_at)=YEAR(CURDATE())");
+    $stmt->bind_param('ss', $r, $r); $stmt->execute();
+    $new_this_month = (int)$stmt->get_result()->fetch_assoc()['n'];
+
+    $stmt = $db->prepare("SELECT COUNT(DISTINCT e.department) AS n FROM employees e LEFT JOIN companies c ON c.id=e.company_id WHERE e.active=1 AND (? = 'all' OR c.region = ?)");
+    $stmt->bind_param('ss', $r, $r); $stmt->execute();
+    $departments_count = (int)$stmt->get_result()->fetch_assoc()['n'];
+
+    $stmt = $db->prepare("SELECT COUNT(*) AS n FROM projects p LEFT JOIN companies co ON co.id=p.company_id WHERE p.status='on-hold' AND (? = 'all' OR co.region = ?)");
+    $stmt->bind_param('ss', $r, $r); $stmt->execute();
+    $on_hold_count = (int)$stmt->get_result()->fetch_assoc()['n'];
+
+    // ── Chart 1: Employee count per company ───────────────────────────────────
     $emp_by_company = [];
-    $r1 = $db->query(
+    $stmt = $db->prepare(
         "SELECT c.name AS company_name, COUNT(e.id) AS employee_count
          FROM companies c
          LEFT JOIN employees e ON e.company_id = c.id AND e.active = 1
-         WHERE $rClause_co
+         WHERE (? = 'all' OR c.region = ?)
          GROUP BY c.id, c.name
          ORDER BY employee_count DESC"
     );
-    while ($row = $r1->fetch_assoc()) $emp_by_company[] = $row;
+    $stmt->bind_param('ss', $r, $r);
+    $stmt->execute();
+    $res = $stmt->get_result();
+    while ($row = $res->fetch_assoc()) $emp_by_company[] = $row;
 
-    // Chart 2: Project status breakdown (region-scoped)
+    // ── Chart 2: Project status breakdown ─────────────────────────────────────
     $project_status = [];
-    $r2 = $db->query(
-        "SELECT p.status AS name, COUNT(*) AS value FROM projects p LEFT JOIN companies co ON co.id=p.company_id WHERE $rClause_prj GROUP BY p.status ORDER BY value DESC"
+    $stmt = $db->prepare(
+        "SELECT p.status AS name, COUNT(*) AS value
+         FROM projects p LEFT JOIN companies co ON co.id=p.company_id
+         WHERE (? = 'all' OR co.region = ?)
+         GROUP BY p.status ORDER BY value DESC"
     );
-    while ($row = $r2->fetch_assoc()) {
+    $stmt->bind_param('ss', $r, $r);
+    $stmt->execute();
+    $res = $stmt->get_result();
+    while ($row = $res->fetch_assoc()) {
         $project_status[] = ['name' => $row['name'], 'value' => (int)$row['value']];
     }
 
-    // Chart 3: Monthly onboarding (region-scoped)
+    // ── Chart 3: Monthly onboarding (last 12 months) ──────────────────────────
     $onboarding_raw = [];
-    $r3 = $db->query(
+    $stmt = $db->prepare(
         "SELECT DATE_FORMAT(e.join_date,'%Y-%m') AS month_key, COUNT(*) AS cnt
          FROM employees e LEFT JOIN companies c ON c.id=e.company_id
-         WHERE e.join_date >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH) AND $rClause_emp
+         WHERE e.join_date >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH)
+           AND (? = 'all' OR c.region = ?)
          GROUP BY month_key ORDER BY month_key"
     );
-    while ($row = $r3->fetch_assoc()) $onboarding_raw[$row['month_key']] = (int)$row['cnt'];
+    $stmt->bind_param('ss', $r, $r);
+    $stmt->execute();
+    $res = $stmt->get_result();
+    while ($row = $res->fetch_assoc()) $onboarding_raw[$row['month_key']] = (int)$row['cnt'];
     $onboarding = [];
     for ($i = 11; $i >= 0; $i--) {
         $key = date('Y-m', strtotime("-$i months"));
         $onboarding[] = ['month' => date('M Y', strtotime("-$i months")), 'joiners' => $onboarding_raw[$key] ?? 0];
     }
 
-    // Summary: role × designation CRUD table
+    // ── Menu access summary (global — no region scope) ────────────────────────
     $menu_summary = [];
     $r4 = $db->query(
         "SELECT role AS role_name, designation AS designation_name,

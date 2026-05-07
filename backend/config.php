@@ -29,7 +29,7 @@ error_reporting(E_ALL);
 define('DB_HOST', 'localhost');
 define('DB_USER', 'root');
 define('DB_PASS', '');
-define('DB_NAME', 'DDP');
+define('DB_NAME', 'ddp_maindata');
 
 // ─── CORS Headers (allow React dev server) ────────────────────
 $allowed_origins = [

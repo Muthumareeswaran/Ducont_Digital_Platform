@@ -49,7 +49,7 @@ if ($method === 'POST') {
             "INSERT INTO employees (emp_code,name,email,company_id,department,designation,role,cost_per_month,currency,join_date,active)
              VALUES (?,?,?,?,?,?,?,?,?,?,?)"
         );
-        $stmt->bind_param("sssississi",
+        $stmt->bind_param("sssisssdssi",
             $b['emp_code'], $b['name'], $email,
             $company_id, $b['department'], $b['designation'], $role,
             $cost, $b['currency'], $b['join_date'], $active
@@ -81,7 +81,7 @@ if ($method === 'PUT' && $id) {
     $stmt = $db->prepare(
         "UPDATE employees SET emp_code=?,name=?,email=?,company_id=?,department=?,designation=?,role=?,cost_per_month=?,currency=?,join_date=?,active=? WHERE id=?"
     );
-    $stmt->bind_param("sssississii",
+    $stmt->bind_param("sssisssdssii",
         $b['emp_code'], $b['name'], $email,
         $company_id, $b['department'], $b['designation'], $role,
         $cost, $b['currency'], $b['join_date'], $active, $id

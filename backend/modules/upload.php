@@ -468,7 +468,11 @@ switch ($module) {
         foreach ($rows as $i => $row) {
             $empCode = v($row, 'EmpCode', 'emp_code', 'EmpID', 'Employee ID', 'EmployeeID');
             $name    = v($row, 'Name', 'name', 'NEW EMPLOYEE NAME', 'Consultant Name', 'Employee Name');
-            if (!$empCode || !$name) { $errors[] = "Row ".($i+1).": EmpCode and Name are required"; continue; }
+            if (!$name) { $errors[] = "Row ".($i+1).": Name is required"; continue; }
+            if (!$empCode) {
+                $res = $db->query("SELECT IFNULL(MAX(id),0)+1 AS next FROM employees");
+                $empCode = 'EMP-' . str_pad((int)$res->fetch_assoc()['next'], 3, '0', STR_PAD_LEFT);
+            }
 
             $compCode = v($row, 'Company', 'company') ?: $company;
             $cid  = $compCode ? (findCompanyId($db, $compCode) ?? 0) : 0;
@@ -496,7 +500,11 @@ switch ($module) {
         foreach ($rows as $i => $row) {
             $code = v($row, 'Code', 'code', 'CustomerCode');
             $name = v($row, 'Name', 'name', 'CustomerName', 'Customer Name', 'CLIENT NAME');
-            if (!$code || !$name) { $errors[] = "Row ".($i+1).": Code and Name are required"; continue; }
+            if (!$name) { $errors[] = "Row ".($i+1).": Name is required"; continue; }
+            if (!$code) {
+                $res = $db->query("SELECT IFNULL(MAX(id),0)+1 AS next FROM customers");
+                $code = 'CUST-' . str_pad((int)$res->fetch_assoc()['next'], 3, '0', STR_PAD_LEFT);
+            }
 
             $industry = v($row, 'Industry', 'industry') ?: '';
             $country  = v($row, 'Country', 'country') ?: '';
