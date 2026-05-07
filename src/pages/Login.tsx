@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Navigate } from "react-router-dom";
 import { useApp } from "@/contexts/AppContext";
 import { authApi } from "@/lib/api";
 import { Input } from "@/components/ui/input";
@@ -20,8 +20,15 @@ const stats = [
 ];
 
 const Login = () => {
-  const { setIsLoggedIn, setCurrentUser } = useApp();
+  const { setIsLoggedIn, setCurrentUser, isLoggedIn, activeCompanyId, activeRegionId } = useApp();
   const navigate = useNavigate();
+
+  // Already authenticated — skip the login form entirely
+  if (isLoggedIn) {
+    return (!activeCompanyId || !activeRegionId)
+      ? <Navigate to="/select-context" replace />
+      : <Navigate to="/dashboard" replace />;
+  }
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");

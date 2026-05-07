@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { employeesApi, companiesApi, type Employee } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
 const DEPARTMENTS = ["Management", "Technology", "Sales", "Finance", "HR", "Marketing", "Operations", "Legal"];
 const CURRENCIES = ["USD", "AED", "INR", "SGD"];
@@ -26,17 +27,18 @@ const emptyForm: FormData = {
 
 export default function EmployeeMaster() {
   const qc = useQueryClient();
+  const { activeRegionId } = useApp();
   const [search, setSearch] = useState("");
   const [filterCompany, setFilterCompany] = useState<number | undefined>(undefined);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Employee | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies"], queryFn: () => companiesApi.list() });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId ?? '') });
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["employees", search, filterCompany],
-    queryFn: () => employeesApi.list(search, filterCompany),
+    queryKey: ["employees", search, filterCompany, activeRegionId],
+    queryFn: () => employeesApi.list(search, filterCompany, activeRegionId ?? ''),
   });
 
   const createMutation = useMutation({
@@ -74,6 +76,7 @@ export default function EmployeeMaster() {
         <div>
           <h1 className="text-2xl font-bold">Employee Master</h1>
           <p className="text-muted-foreground text-sm">Manage employee records across all companies</p>
+          <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>

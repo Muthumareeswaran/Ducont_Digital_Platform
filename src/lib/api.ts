@@ -1,5 +1,32 @@
 const BASE = '/api';
 
+// ─── Work-context headers ─────────────────────────────────────────────────────
+// Initialised from localStorage at module load so the very first API call
+// (before React mounts) already carries the right X-Company / X-Region headers.
+function _headersFromStorage(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem('ddp_session');
+    if (!raw) return {};
+    const { user, activeCompanyId, activeRegionId } = JSON.parse(raw);
+    const company = (user?.availableCompanies ?? []).find((c: { id: number }) => c.id === activeCompanyId);
+    if (company?.code && activeRegionId) {
+      return { 'X-Company': company.code, 'X-Region': activeRegionId };
+    }
+  } catch {}
+  return {};
+}
+
+let _contextHeaders: Record<string, string> = _headersFromStorage();
+
+/** Called by AppContext whenever the active company / region changes. */
+export function setApiContext(companyCode: string, regionId: string) {
+  if (companyCode && regionId) {
+    _contextHeaders = { 'X-Company': companyCode, 'X-Region': regionId };
+  } else {
+    _contextHeaders = {};
+  }
+}
+
 // ─── RBAC ─────────────────────────────────────────────────────
 export interface RoutePermission {
   menu_id: number;
@@ -95,7 +122,7 @@ export const authApi = {
 async function request<T>(module: string, params: Record<string, string | number> = {}, options: RequestInit = {}): Promise<T> {
   const query = new URLSearchParams({ module, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) });
   const res = await fetch(`${BASE}?${query}`, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ..._contextHeaders },
     ...options,
   });
   const json = await res.json();
@@ -132,7 +159,7 @@ export interface Company {
 }
 
 export const companiesApi = {
-  list: (search = '') => get<Company[]>('companies', search ? { search } : {}),
+  list: (search = '', scope_region = '') => get<Company[]>('companies', { ...(search ? { search } : {}), ...(scope_region ? { scope_region } : {}) }),
   create: (data: Omit<Company, 'id'>) => post<{ id: number }>('companies', data),
   update: (id: number, data: Partial<Company>) => put<{ updated: number }>('companies', id, data),
   remove: (id: number) => del<{ deleted: number }>('companies', id),
@@ -150,7 +177,7 @@ export interface Customer {
 }
 
 export const customersApi = {
-  list: (search = '') => get<Customer[]>('customers', search ? { search } : {}),
+  list: (search = '', scope_region = '') => get<Customer[]>('customers', { ...(search ? { search } : {}), ...(scope_region ? { scope_region } : {}) }),
   create: (data: Omit<Customer, 'id'>) => post<{ id: number }>('customers', data),
   update: (id: number, data: Partial<Customer>) => put<{ updated: number }>('customers', id, data),
   remove: (id: number) => del<{ deleted: number }>('customers', id),
@@ -172,8 +199,8 @@ export interface Employee {
 }
 
 export const employeesApi = {
-  list: (search = '', company_id?: number) =>
-    get<Employee[]>('employees', { ...(search ? { search } : {}), ...(company_id ? { company_id } : {}) }),
+  list: (search = '', company_id?: number, scope_region = '') =>
+    get<Employee[]>('employees', { ...(search ? { search } : {}), ...(company_id ? { company_id } : {}), ...(scope_region ? { scope_region } : {}) }),
   create: (data: Omit<Employee, 'id' | 'company_name'>) => post<{ id: number }>('employees', data),
   update: (id: number, data: Partial<Employee>) => put<{ updated: number }>('employees', id, data),
   remove: (id: number) => del<{ deleted: number }>('employees', id),
@@ -183,17 +210,24 @@ export const employeesApi = {
 export interface RevCode {
   id: number;
   code: string;
+  emp_id: number | null;
+  com_id: number | null;
   description: string;
   type: 'revenue' | 'expense';
   category: string;
+  contract_period: string | null;
   cost_type: string;
   active: number;
+  // joined fields
+  employee_name?: string;
+  company_name?: string;
 }
 
 export const revCodesApi = {
   list: (search = '', type = '') =>
     get<RevCode[]>('rev_codes', { ...(search ? { search } : {}), ...(type ? { type } : {}) }),
-  create: (data: Omit<RevCode, 'id'>) => post<{ id: number }>('rev_codes', data),
+  create: (data: Omit<RevCode, 'id' | 'code' | 'employee_name' | 'company_name'>) =>
+    post<{ id: number; code: string }>('rev_codes', data),
   update: (id: number, data: Partial<RevCode>) => put<{ updated: number }>('rev_codes', id, data),
   remove: (id: number) => del<{ deleted: number }>('rev_codes', id),
 };
@@ -216,7 +250,7 @@ export interface Contract {
 }
 
 export const contractsApi = {
-  list: (search = '') => get<Contract[]>('contracts', search ? { search } : {}),
+  list: (search = '', scope_region = '') => get<Contract[]>('contracts', { ...(search ? { search } : {}), ...(scope_region ? { scope_region } : {}) }),
   create: (data: Omit<Contract, 'id' | 'company_name' | 'customer_name'>) => post<{ id: number }>('contracts', data),
   update: (id: number, data: Partial<Contract>) => put<{ updated: number }>('contracts', id, data),
   remove: (id: number) => del<{ deleted: number }>('contracts', id),
@@ -242,6 +276,7 @@ export interface Invoice {
   customer_id: number;
   customer_name?: string;
   contract_id: number | null;
+  contract_period: string | null;
   lob: string;
   invoice_date: string;
   due_date: string;
@@ -253,9 +288,10 @@ export interface Invoice {
 }
 
 export const invoicesApi = {
-  list: (search = '') => get<Invoice[]>('invoices', search ? { search } : {}),
+  list: (search = '', region = '') => get<Invoice[]>('invoices', { ...(search ? { search } : {}), ...(region ? { region } : {}) }),
   get: (id: number) => get<Invoice>('invoices', { id }),
-  create: (data: Omit<Invoice, 'id' | 'company_name' | 'customer_name'>) => post<{ id: number }>('invoices', data),
+  create: (data: Omit<Invoice, 'id' | 'invoice_no' | 'company_name' | 'customer_name'>) =>
+    post<{ id: number; invoice_no: string }>('invoices', data),
   update: (id: number, data: Partial<Invoice>) => put<{ updated: number }>('invoices', id, data),
   remove: (id: number) => del<{ deleted: number }>('invoices', id),
 };
@@ -280,7 +316,7 @@ export interface Project {
 }
 
 export const projectsApi = {
-  list: (search = '') => get<Project[]>('projects', search ? { search } : {}),
+  list: (search = '', scope_region = '') => get<Project[]>('projects', { ...(search ? { search } : {}), ...(scope_region ? { scope_region } : {}) }),
   create: (data: Omit<Project, 'id' | 'company_name' | 'customer_name'>) => post<{ id: number }>('projects', data),
   update: (id: number, data: Partial<Project>) => put<{ updated: number }>('projects', id, data),
   remove: (id: number) => del<{ deleted: number }>('projects', id),
@@ -346,8 +382,8 @@ export const financialApi = {
     get<FinancialRow[]>('financial', params as Record<string, number | string>),
   pnl: (params: { company_id?: number; fy_year?: number; lob?: string; region?: string } = {}) =>
     get<FinancialRow[]>('financial', { view: 'pnl', ...(params as Record<string, number | string>) }),
-  summary: (fy_year?: number) =>
-    get<BusinessSummaryRow[]>('financial', { view: 'summary', ...(fy_year ? { fy_year } : {}) }),
+  summary: (fy_year?: number, region?: string) =>
+    get<BusinessSummaryRow[]>('financial', { view: 'summary', ...(fy_year ? { fy_year } : {}), ...(region ? { region } : {}) }),
   create: (data: Omit<FinancialRow, 'id' | 'company_name' | 'company_code' | 'region'>) =>
     post<{ id: number }>('financial', data),
   update: (id: number, data: Partial<FinancialRow>) => put<{ updated: number }>('financial', id, data),
@@ -369,7 +405,7 @@ export interface AppUser {
 }
 
 export const usersApi = {
-  list: (search = '') => get<AppUser[]>('users', search ? { search } : {}),
+  list: (search = '', scope_region = '') => get<AppUser[]>('users', { ...(search ? { search } : {}), ...(scope_region ? { scope_region } : {}) }),
   create: (data: Omit<AppUser, 'id' | 'created_at'> & { password: string }) => post<{ id: number }>('users', data),
   update: (id: number, data: Partial<AppUser> & { password?: string }) => put<{ updated: number }>('users', id, data),
   remove: (id: number) => del<{ deleted: number }>('users', id),
@@ -391,7 +427,35 @@ export interface DashboardData {
 }
 
 export const dashboardApi = {
-  get: (fy_year = 2025) => get<DashboardData>('dashboard', { fy_year }),
+  get: (fy_year = 2025, region = '', company_id = 0) =>
+    get<DashboardData>('dashboard', { fy_year, ...(region ? { region } : {}), ...(company_id ? { company_id } : {}) }),
+};
+
+// ─── Expenses (RBAC.md §2.3) ─────────────────────────────────
+export interface Expense {
+  id: number;
+  exp_id: string;
+  company_id: number;
+  company_name?: string;
+  rev_code_id: number;
+  expense_code?: string;
+  code_description?: string;
+  category?: string;
+  customer_id: number | null;
+  customer_name?: string;
+  amount: number;
+  exp_date: string;
+  region: string;
+  status: string;
+}
+
+export const expensesApi = {
+  list: (search = '', status = '', region = '') =>
+    get<Expense[]>('expenses', { ...(search ? { search } : {}), ...(status ? { status } : {}), ...(region ? { region } : {}) }),
+  create: (data: Omit<Expense, 'id' | 'exp_id' | 'company_name' | 'expense_code' | 'code_description' | 'category' | 'customer_name'>) =>
+    post<{ id: number; exp_id: string }>('expenses', data),
+  update: (id: number, data: Partial<Expense>) => put<{ updated: number }>('expenses', id, data),
+  remove: (id: number) => del<{ deleted: number }>('expenses', id),
 };
 
 // ─── Upload ───────────────────────────────────────────────────

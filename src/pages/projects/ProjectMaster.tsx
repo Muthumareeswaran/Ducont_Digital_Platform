@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { projectsApi, companiesApi, customersApi, type Project } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
 const LOBS = ["FSM", "Consulting", "Services", "Products"];
 const STATUSES = ["active", "planning", "on_hold", "completed"];
@@ -39,17 +40,18 @@ const fmt = (n: number, cur: string) =>
 
 export default function ProjectMaster() {
   const qc = useQueryClient();
+  const { activeRegionId } = useApp();
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies"], queryFn: () => companiesApi.list() });
-  const { data: customers = [] } = useQuery({ queryKey: ["customers"], queryFn: () => customersApi.list() });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId ?? '') });
+  const { data: customers = [] } = useQuery({ queryKey: ["customers", activeRegionId], queryFn: () => customersApi.list('', activeRegionId ?? '') });
   const { data = [], isLoading } = useQuery({
-    queryKey: ["projects", search],
-    queryFn: () => projectsApi.list(search),
+    queryKey: ["projects", search, activeRegionId],
+    queryFn: () => projectsApi.list(search, activeRegionId ?? ''),
   });
 
   const filtered = filterStatus === "all" ? data : data.filter((p) => p.status?.toLowerCase() === filterStatus);
@@ -84,6 +86,7 @@ export default function ProjectMaster() {
         <div>
           <h1 className="text-2xl font-bold">Project Master</h1>
           <p className="text-muted-foreground text-sm">Manage projects by company with cross-company reference support</p>
+          <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
         </div>
         <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />New Project</Button>
       </div>

@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { contractsApi, companiesApi, customersApi, type Contract } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
 const LOBS = ["FSM", "Consulting", "Services", "Products"];
 const STATUSES = ["active", "expired", "draft"];
@@ -37,16 +38,17 @@ const statusColor = (s: string) => ({
 
 export default function SalesContracts() {
   const qc = useQueryClient();
+  const { activeRegionId } = useApp();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Contract | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies"], queryFn: () => companiesApi.list() });
-  const { data: customers = [] } = useQuery({ queryKey: ["customers"], queryFn: () => customersApi.list() });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId ?? '') });
+  const { data: customers = [] } = useQuery({ queryKey: ["customers", activeRegionId], queryFn: () => customersApi.list('', activeRegionId ?? '') });
   const { data = [], isLoading } = useQuery({
-    queryKey: ["contracts", search],
-    queryFn: () => contractsApi.list(search),
+    queryKey: ["contracts", search, activeRegionId],
+    queryFn: () => contractsApi.list(search, activeRegionId ?? ''),
   });
 
   const createMutation = useMutation({

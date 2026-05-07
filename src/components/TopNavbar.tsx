@@ -1,4 +1,4 @@
-import { useApp, countries } from "@/contexts/AppContext";
+import { useApp } from "@/contexts/AppContext";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Bell, ChevronDown, LogOut, MapPin, RefreshCw, Search, Settings, User } from "lucide-react";
@@ -15,13 +15,11 @@ function capitalize(s: string) {
 
 const TopNavbar = () => {
   const {
-    country, setCountry,
     currentUser,
     activeRole, activeDesignation,
     allRoles,
     switchRole,
     logout,
-    // Req 2: context
     activeCompany, activeRegion,
     requiresContextSelection,
   } = useApp();
@@ -118,20 +116,6 @@ const TopNavbar = () => {
             </button>
           </div>
         ) : null}
-
-        {/* ── Country Switcher ─────────────────────────────── */}
-        <Select value={country.code} onValueChange={(v) => setCountry(countries.find((c) => c.code === v)!)}>
-          <SelectTrigger className="w-auto h-9 text-xs gap-1">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {countries.map((c) => (
-              <SelectItem key={c.code} value={c.code}>
-                {c.flag} {c.name} · {c.currency}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
 
         {/* ── Notifications ───────────────────────────────── */}
         <button className="relative p-2 rounded-lg hover:bg-muted transition-colors" aria-label="Notifications">

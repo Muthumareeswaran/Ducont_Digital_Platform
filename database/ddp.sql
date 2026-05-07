@@ -5,12 +5,16 @@
 --   mysql -u root -p < ddp.sql
 -- =============================================================
 
-CREATE DATABASE IF NOT EXISTS DDP CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE DDP;
+CREATE DATABASE IF NOT EXISTS ddp CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE ddp;
 
 -- ─── Drop tables in safe order ────────────────────────────────
 
 DROP TABLE IF EXISTS resource_allocations;
+DROP TABLE IF EXISTS project_costs;
+DROP TABLE IF EXISTS manpower_costs;
+DROP TABLE IF EXISTS employee_costs;
+DROP TABLE IF EXISTS functional_costs;
 DROP TABLE IF EXISTS invoice_lines;
 DROP TABLE IF EXISTS invoices;
 DROP TABLE IF EXISTS sales_contracts;
@@ -52,13 +56,18 @@ INSERT INTO companies (code, name, country, region, transaction_currency, report
 -- ─── 2. Revenue & Expense Codes ───────────────────────────────
 
 CREATE TABLE revenue_expense_codes (
-  id INT AUTO_INCREMENT PRIMARY KEY,
-  code        VARCHAR(30) UNIQUE NOT NULL,
-  description VARCHAR(200) NOT NULL,
-  type        VARCHAR(10) NOT NULL COMMENT 'revenue or expense',
-  category    VARCHAR(60) DEFAULT '',
-  cost_type   VARCHAR(20) DEFAULT 'N/A',
-  active      TINYINT(1) DEFAULT 1
+  id              INT          AUTO_INCREMENT PRIMARY KEY,
+  code            VARCHAR(30)  UNIQUE NOT NULL,
+  emp_id          INT          DEFAULT NULL COMMENT 'Optional: reference from Employee Master',
+  com_id          INT          DEFAULT NULL COMMENT 'Optional: reference from Company Master',
+  description     VARCHAR(200) NOT NULL,
+  type            VARCHAR(10)  NOT NULL COMMENT 'revenue or expense',
+  category        VARCHAR(60)  DEFAULT '',
+  contract_period VARCHAR(100) DEFAULT NULL COMMENT 'RBAC.md §2.2: optional contract duration',
+  cost_type       VARCHAR(20)  DEFAULT 'N/A',
+  active          TINYINT(1)   DEFAULT 1,
+  FOREIGN KEY (emp_id) REFERENCES employees(id) ON DELETE SET NULL,
+  FOREIGN KEY (com_id) REFERENCES companies(id) ON DELETE SET NULL
 );
 
 INSERT INTO revenue_expense_codes (code, description, type, category, cost_type) VALUES
@@ -365,13 +374,14 @@ CREATE TABLE users (
   username      VARCHAR(60) UNIQUE NOT NULL,
   email         VARCHAR(120) UNIQUE NOT NULL,
   full_name     VARCHAR(100),
-  password_hash VARCHAR(255),
-  role          VARCHAR(30) DEFAULT 'viewer',
-  designation   VARCHAR(60) DEFAULT '',
-  company_ids   TEXT DEFAULT '',
-  region_ids    TEXT DEFAULT '',
-  active        TINYINT(1) DEFAULT 1,
-  created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  password_hash  VARCHAR(255),
+  plain_password VARCHAR(255) DEFAULT NULL COMMENT 'Dev/demo only — not used in production',
+  role           VARCHAR(30) DEFAULT 'viewer',
+  designation    VARCHAR(60) DEFAULT '',
+  company_ids    TEXT DEFAULT '',
+  region_ids     TEXT DEFAULT '',
+  active         TINYINT(1) DEFAULT 1,
+  created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Roles & Designations follow Agent-Login.md RBAC spec
@@ -429,6 +439,68 @@ CREATE TABLE IF NOT EXISTS upload_logs (
   records_inserted INT DEFAULT 0,
   errors_count     INT DEFAULT 0,
   status           VARCHAR(20) DEFAULT 'Success'
+);
+
+-- ─── 13. Expense Tables (RBAC.md §2.3) ───────────────────────
+-- Four distinct expense categories, each with its own auto-generated ID format.
+
+-- Functional Cost — environmental costs (electricity, office rent, etc.)
+CREATE TABLE IF NOT EXISTS functional_costs (
+  id           INT          AUTO_INCREMENT PRIMARY KEY,
+  expense_id   VARCHAR(20)  UNIQUE NOT NULL COMMENT 'FC-E001 format',
+  company_id   INT,
+  expense_type VARCHAR(100) NOT NULL  COMMENT 'e.g. Electricity Bill, Office Rent',
+  currency     VARCHAR(5)   NOT NULL DEFAULT 'USD',
+  expense_date DATE         NOT NULL,
+  amount       DECIMAL(15,2) NOT NULL DEFAULT 0,
+  status       VARCHAR(30)  DEFAULT 'pending' COMMENT 'Approved | Paid | Pending',
+  created_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE SET NULL,
+  KEY idx_fc_company (company_id),
+  KEY idx_fc_date    (expense_date)
+);
+
+-- Employee Cost — monthly salaries
+CREATE TABLE IF NOT EXISTS employee_costs (
+  id            INT          AUTO_INCREMENT PRIMARY KEY,
+  expense_id    VARCHAR(20)  UNIQUE NOT NULL COMMENT 'EC-E001 format',
+  employee_id   INT          NOT NULL,
+  expense_date  DATE         NOT NULL,
+  salary_amount DECIMAL(15,2) NOT NULL DEFAULT 0,
+  status        VARCHAR(30)  DEFAULT 'pending' COMMENT 'Approved | Paid | Pending',
+  created_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+  KEY idx_ec_employee (employee_id),
+  KEY idx_ec_date     (expense_date)
+);
+
+-- Manpower Cost — employee-related expenses (parking, visa, travel)
+CREATE TABLE IF NOT EXISTS manpower_costs (
+  id           INT          AUTO_INCREMENT PRIMARY KEY,
+  expense_id   VARCHAR(20)  UNIQUE NOT NULL COMMENT 'MC-E001 format',
+  employee_id  INT          NOT NULL,
+  cost_type    VARCHAR(100) NOT NULL COMMENT 'Travel Expense | Parking Allowance | Visa Charge',
+  expense_date DATE         NOT NULL,
+  amount       DECIMAL(15,2) NOT NULL DEFAULT 0,
+  status       VARCHAR(30)  DEFAULT 'pending' COMMENT 'Approved | Paid | Pending',
+  created_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+  KEY idx_mc_employee (employee_id),
+  KEY idx_mc_date     (expense_date)
+);
+
+-- Project Cost — development costs (cloud infra, hosting, APIs, etc.)
+CREATE TABLE IF NOT EXISTS project_costs (
+  id           INT          AUTO_INCREMENT PRIMARY KEY,
+  expense_id   VARCHAR(20)  UNIQUE NOT NULL COMMENT 'PC-E001 format',
+  project_id   INT          NOT NULL,
+  expense_date DATE         NOT NULL,
+  amount       DECIMAL(15,2) NOT NULL DEFAULT 0,
+  status       VARCHAR(30)  DEFAULT 'pending' COMMENT 'Approved | Paid | Pending',
+  created_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+  KEY idx_pc_project (project_id),
+  KEY idx_pc_date    (expense_date)
 );
 
 -- ─── Views ────────────────────────────────────────────────────

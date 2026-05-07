@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import { usersApi, AppUser } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
 type Role = "Admin" | "Finance Manager" | "Finance Viewer" | "HR Manager" | "Project Manager" | "Read Only";
 
@@ -71,6 +72,7 @@ function toggleItem(list: string[], item: string) {
 
 export default function UserManagement() {
   const qc = useQueryClient();
+  const { activeRegionId } = useApp();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -78,8 +80,8 @@ export default function UserManagement() {
   const [showPasswords, setShowPasswords] = useState<Record<number, boolean>>({});
 
   const { data: users = [], isLoading } = useQuery({
-    queryKey: ["users", search],
-    queryFn: () => usersApi.list(search),
+    queryKey: ["users", search, activeRegionId],
+    queryFn: () => usersApi.list(search, activeRegionId ?? ''),
   });
 
   const createMut = useMutation({
@@ -135,6 +137,7 @@ export default function UserManagement() {
         <div>
           <h1 className="text-2xl font-bold">User Management & RBAC</h1>
           <p className="text-muted-foreground text-sm">Role-based access control at company, region and activity level</p>
+          <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
         </div>
         <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add User</Button>
       </div>

@@ -2,9 +2,11 @@
 $db = getDB();
 
 if ($method === 'GET') {
-    $search = $_GET['search'] ?? '';
+    $search  = $_GET['search'] ?? '';
     $company = $_GET['company_id'] ?? '';
-    $sql = "SELECT e.*, c.name AS company_name FROM employees e LEFT JOIN companies c ON e.company_id = c.id WHERE 1=1";
+    $scope   = $db->real_escape_string($_GET['scope_region'] ?? 'all');
+    if (!$scope) $scope = 'all';
+    $sql = "SELECT e.*, c.name AS company_name FROM employees e LEFT JOIN companies c ON e.company_id = c.id WHERE ('all' = '$scope' OR c.region = '$scope')";
     if ($search) {
         $s = $db->real_escape_string($search);
         $sql .= " AND (e.name LIKE '%$s%' OR e.emp_code LIKE '%$s%' OR e.designation LIKE '%$s%' OR e.department LIKE '%$s%')";

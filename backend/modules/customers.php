@@ -3,10 +3,12 @@ $db = getDB();
 
 if ($method === 'GET') {
     $search = $_GET['search'] ?? '';
-    $sql = "SELECT * FROM customers";
+    $scope  = $db->real_escape_string($_GET['scope_region'] ?? 'all');
+    if (!$scope) $scope = 'all';
+    $sql = "SELECT * FROM customers WHERE ('all' = '$scope' OR region = '$scope')";
     if ($search) {
         $s = $db->real_escape_string($search);
-        $sql .= " WHERE name LIKE '%$s%' OR code LIKE '%$s%' OR industry LIKE '%$s%'";
+        $sql .= " AND (name LIKE '%$s%' OR code LIKE '%$s%' OR industry LIKE '%$s%')";
     }
     $sql .= " ORDER BY name";
     $result = $db->query($sql);

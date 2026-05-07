@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { TrendingUp, DollarSign, Users, Briefcase, ArrowUpRight, Globe } from "lucide-react";
+import { useApp, useWorkContext } from "@/contexts/AppContext";
+import { TrendingUp, DollarSign, Users, Briefcase, ArrowUpRight, Globe, Download } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
 import { dashboardApi, type DashboardData } from "@/lib/api";
 
@@ -83,10 +85,17 @@ function buildMatrixData(summary: DashboardData["business_summary"]) {
 }
 
 export default function Dashboard() {
+  const { activeRegionId, activeCompanyId } = useApp();
+  const { company, region: workRegion } = useWorkContext();
+  const region = activeRegionId ?? '';
+
   const { data, isLoading } = useQuery({
-    queryKey: ["dashboard"],
-    queryFn: () => dashboardApi.get(2025),
+    queryKey: ["dashboard", region, activeCompanyId],
+    queryFn: () => dashboardApi.get(2025, region, activeCompanyId ?? 0),
   });
+
+  // Only show columns for the active region in the matrix; fall back to all when no context
+  const displayRegions = workRegion ? [workRegion.code] : REGIONS;
 
   const kpi = data?.kpi;
   const trendData = data ? buildTrendData(data.revenue_trend) : [];
@@ -96,21 +105,25 @@ export default function Dashboard() {
   const totalRev = kpi?.total_revenue ?? 0;
   const totalNM  = kpi?.total_nm ?? 0;
 
-  const COMPANIES = [
+  const ALL_COMPANIES = [
     {
       brand: "FSM Global", logoInitial: "F", bg: "from-red-700 to-red-900",
-      lobs: ["FSM"], regions: ["ME", "IND", "USA", "APAC"],
-      revenue: Object.values(lobSummary).reduce((s, v) => s, 0),
+      lobs: ["FSM"], regions: workRegion ? [workRegion.code] : ["ME", "IND", "USA", "APAC"],
       net: (lobSummary["FSM"]?.net_margin ?? 0),
       rev: (lobSummary["FSM"]?.revenue ?? 0),
     },
     {
       brand: "Ducont", logoInitial: "D", bg: "from-[#1a3a5c] to-[#0d2240]",
-      lobs: ["Consulting", "Services", "Products"], regions: ["ME", "IND", "USA"],
+      lobs: ["Consulting", "Services", "Products"], regions: workRegion ? [workRegion.code] : ["ME", "IND", "USA"],
       rev: (["Consulting","Services","Products"].reduce((s, l) => s + (lobSummary[l]?.revenue ?? 0), 0)),
       net: (["Consulting","Services","Products"].reduce((s, l) => s + (lobSummary[l]?.net_margin ?? 0), 0)),
     },
   ];
+  // Show only the card whose brand name matches the selected company (or all when no context)
+  const COMPANIES = company
+    ? ALL_COMPANIES.filter(co => company.name.toLowerCase().includes(co.brand.toLowerCase()))
+    : ALL_COMPANIES;
+  const contextLabel = company ? `${company.name}` : "FSM Global + Ducont";
 
   if (isLoading) {
     return (
@@ -120,11 +133,59 @@ export default function Dashboard() {
     );
   }
 
+  const printDate = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+  const nmPct     = totalRev ? Math.round((totalNM / totalRev) * 100) : 0;
+
   return (
     <div className="p-6 space-y-6">
 
-      {/* Hero Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0d2240] to-[#1a3a5c] p-6 text-white">
+      {/* ── Screen-only: Export button ─────────────────────────── */}
+      <div className="flex items-center justify-end print:hidden">
+        <Button variant="outline" size="sm" onClick={() => window.print()}>
+          <Download className="w-4 h-4 mr-2" />Export PDF
+        </Button>
+      </div>
+
+      {/* ── Print-only: Professional report header ─────────────── */}
+      <div className="hidden print:block">
+        {/* Top bar */}
+        <div className="flex items-start justify-between pb-4 mb-4 border-b-2 border-[#0d2240]">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-[#0d2240] flex items-center justify-center text-white font-bold text-base shrink-0">D</div>
+            <div>
+              <p className="text-[10px] font-semibold tracking-widest text-gray-400 uppercase">Ducont Digital Platform</p>
+              <h1 className="text-xl font-bold text-gray-900 leading-tight">Overall Business Summary</h1>
+              <p className="text-xs text-gray-500 mt-0.5">
+                FY 2025–26 &nbsp;·&nbsp; Amounts in USD
+                {region ? <>&nbsp;·&nbsp; Region: <strong>{region}</strong></> : " · All Regions"}
+              </p>
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <p className="text-[10px] text-gray-400 uppercase tracking-wider">Generated</p>
+            <p className="text-sm font-semibold text-gray-700">{printDate}</p>
+          </div>
+        </div>
+
+        {/* KPI summary strip */}
+        <div className="grid grid-cols-4 gap-3 mb-4">
+          {[
+            { label: "YTD Revenue",     value: fmtFull(totalRev),              sub: "FSM Global + Ducont",  color: "#1a3a5c" },
+            { label: "Net Margin",      value: fmtFull(totalNM),               sub: `${nmPct}% of revenue`, color: nmPct >= 0 ? "#2d6a2d" : "#c00000" },
+            { label: "Total Employees", value: String(kpi?.avg_headcount ?? "—"), sub: "Across all companies", color: "#8b3a0f" },
+            { label: "Active Projects", value: String(kpi?.active_projects ?? "—"), sub: "Across all regions",   color: "#c00000" },
+          ].map((k) => (
+            <div key={k.label} className="border rounded-lg p-3" style={{ borderLeftWidth: 3, borderLeftColor: k.color }}>
+              <p className="text-[10px] text-gray-500 uppercase tracking-wider">{k.label}</p>
+              <p className="text-lg font-bold mt-0.5" style={{ color: k.color }}>{k.value}</p>
+              <p className="text-[10px] text-gray-400">{k.sub}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Screen-only: Hero Banner ────────────────────────────── */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0d2240] to-[#1a3a5c] p-6 text-white print:hidden">
         <div className="absolute -top-16 -right-16 w-64 h-64 rounded-full bg-white/5 blur-3xl" />
         <div className="absolute -bottom-16 -left-16 w-64 h-64 rounded-full bg-[#c00000]/10 blur-3xl" />
         <div className="relative flex items-start justify-between flex-wrap gap-4">
@@ -138,7 +199,7 @@ export default function Dashboard() {
             <h1 className="text-3xl font-bold">Overall Business Summary</h1>
             <p className="text-white/70 mt-1 text-sm">FY 2025–26 · Numbers in USD</p>
             <div className="flex flex-wrap gap-3 mt-4">
-              {["ME", "IND", "USA", "APAC"].map((r) => (
+              {(workRegion ? [workRegion.code] : ["ME", "IND", "USA", "APAC"]).map((r) => (
                 <Badge key={r} className="bg-white/15 text-white border-white/20 text-xs">
                   <Globe className="w-3 h-3 mr-1" />{r}
                 </Badge>
@@ -158,12 +219,12 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KPICard title="YTD Revenue" value={fmtFull(totalRev)} sub="FSM Global + Ducont" icon={DollarSign} color="#1a3a5c" />
+      {/* KPI Row — hidden in print (shown in print header instead) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 print:hidden">
+        <KPICard title="YTD Revenue" value={fmtFull(totalRev)} sub={contextLabel} icon={DollarSign} color="#1a3a5c" />
         <KPICard title="Net Margin" value={fmtFull(totalNM)} sub={totalRev ? `${Math.round((totalNM / totalRev) * 100)}% margin` : "—"} icon={TrendingUp} color={totalNM >= 0 ? "#2d6a2d" : "#c00000"} />
-        <KPICard title="Total Employees" value={String(kpi?.avg_headcount ?? "—")} sub="Across all companies" icon={Users} color="#8b3a0f" />
-        <KPICard title="Active Projects" value={String(kpi?.active_projects ?? "—")} sub="Across all regions" icon={Briefcase} color="#c00000" />
+        <KPICard title="Total Employees" value={String(kpi?.avg_headcount ?? "—")} sub={workRegion ? `${workRegion.code} region` : "Across all companies"} icon={Users} color="#8b3a0f" />
+        <KPICard title="Active Projects" value={String(kpi?.active_projects ?? "—")} sub={workRegion ? `${workRegion.code} region` : "Across all regions"} icon={Briefcase} color="#c00000" />
       </div>
 
       {/* Company Cards */}
@@ -217,9 +278,9 @@ export default function Dashboard() {
             <thead>
               <tr>
                 <th className="border px-4 py-2 bg-gray-50 min-w-[100px] text-left font-semibold"></th>
-                {REGIONS.map((r) => (
+                {displayRegions.map((r) => (
                   <th key={r} colSpan={2} className="border px-3 py-2 text-white font-bold text-center"
-                    style={{ backgroundColor: REGION_COLORS[r] }}>
+                    style={{ backgroundColor: REGION_COLORS[r] ?? "#1a3a5c" }}>
                     {r}
                   </th>
                 ))}
@@ -227,10 +288,10 @@ export default function Dashboard() {
               </tr>
               <tr className="bg-gray-100">
                 <th className="border px-4 py-1.5 text-left text-xs text-muted-foreground">LOB</th>
-                {REGIONS.map((r) =>
+                {displayRegions.map((r) =>
                   ["Rev", "Net"].map((col) => (
                     <th key={`${r}-${col}`} className="border px-2 py-1.5 text-xs font-medium text-center min-w-[70px]"
-                      style={{ color: REGION_COLORS[r] }}>
+                      style={{ color: REGION_COLORS[r] ?? "#1a3a5c" }}>
                       {col}
                     </th>
                   ))
@@ -250,7 +311,7 @@ export default function Dashboard() {
                         <span className="font-semibold text-sm">{lob}</span>
                       </div>
                     </td>
-                    {REGIONS.map((r) => {
+                    {displayRegions.map((r) => {
                       const d = lobRegions[r] ?? { rev: 0, net: 0 };
                       return (
                         <>
@@ -270,7 +331,7 @@ export default function Dashboard() {
               })}
               <tr className="bg-gray-800 text-white font-bold">
                 <td className="border border-gray-600 px-4 py-2 text-sm">Total</td>
-                {REGIONS.map((r) => {
+                {displayRegions.map((r) => {
                   const rev = Object.values(matrix).reduce((s, lobs) => s + (lobs[r]?.rev ?? 0), 0);
                   const net = Object.values(matrix).reduce((s, lobs) => s + (lobs[r]?.net ?? 0), 0);
                   return (

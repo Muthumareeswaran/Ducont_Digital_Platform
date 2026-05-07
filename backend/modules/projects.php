@@ -3,11 +3,13 @@ $db = getDB();
 
 if ($method === 'GET') {
     $search = $_GET['search'] ?? '';
+    $scope  = $db->real_escape_string($_GET['scope_region'] ?? 'all');
+    if (!$scope) $scope = 'all';
     $sql = "SELECT p.*, c.name AS customer_name, co.name AS company_name
             FROM projects p
             LEFT JOIN customers c ON p.customer_id = c.id
             LEFT JOIN companies co ON p.company_id = co.id
-            WHERE 1=1";
+            WHERE ('all' = '$scope' OR co.region = '$scope')";
     if ($search) {
         $s = $db->real_escape_string($search);
         $sql .= " AND (p.project_code LIKE '%$s%' OR p.name LIKE '%$s%' OR c.name LIKE '%$s%' OR p.lob LIKE '%$s%')";

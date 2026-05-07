@@ -29,6 +29,7 @@ if ($method === 'GET') {
         $sql = "SELECT lob, region, SUM(revenue) AS revenue, SUM(gross_profit) AS gross_profit, SUM(net_margin) AS net_margin
                 FROM v_business_summary WHERE 1=1";
         if ($fy_year) { $y = (int)$fy_year; $sql .= " AND fy_year = $y"; }
+        if ($region)  { $r = $db->real_escape_string($region); $sql .= " AND region = '$r'"; }
         $sql .= " GROUP BY lob, region ORDER BY lob, region";
         $result = $db->query($sql);
         $rows = [];
@@ -37,10 +38,12 @@ if ($method === 'GET') {
     }
 
     // Default: list all financial_data records
+    $scope = $db->real_escape_string($_GET['scope_region'] ?? 'all');
+    if (!$scope) $scope = 'all';
     $sql = "SELECT f.*, c.name AS company_name, c.region, c.code AS company_code
             FROM financial_data f
             LEFT JOIN companies c ON f.company_id = c.id
-            WHERE 1=1";
+            WHERE ('all' = '$scope' OR c.region = '$scope')";
     if ($company_id) { $cid = (int)$company_id; $sql .= " AND f.company_id = $cid"; }
     if ($fy_year)    { $y = (int)$fy_year;       $sql .= " AND f.fy_year = $y"; }
     if ($lob)        { $l = $db->real_escape_string($lob); $sql .= " AND f.lob = '$l'"; }

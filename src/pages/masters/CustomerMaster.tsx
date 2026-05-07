@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { customersApi, type Customer } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
 const REGIONS = ["APAC", "USA", "IND", "ME", "EU"];
 const INDUSTRIES = ["Consulting", "IT", "Banking", "Aviation", "Manufacturing", "Energy", "Retail", "Healthcare", "Government", "Technology"];
@@ -21,6 +22,7 @@ const emptyForm: FormData = { code: "", name: "", industry: "", country: "", reg
 
 export default function CustomerMaster() {
   const qc = useQueryClient();
+  const { activeRegionId } = useApp();
   const [search, setSearch] = useState("");
   const [filterRegion, setFilterRegion] = useState("all");
   const [open, setOpen] = useState(false);
@@ -28,8 +30,8 @@ export default function CustomerMaster() {
   const [form, setForm] = useState<FormData>(emptyForm);
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["customers", search],
-    queryFn: () => customersApi.list(search),
+    queryKey: ["customers", search, activeRegionId],
+    queryFn: () => customersApi.list(search, activeRegionId ?? ''),
   });
 
   const filtered = filterRegion === "all" ? data : data.filter((c) => c.region === filterRegion);
@@ -69,6 +71,7 @@ export default function CustomerMaster() {
         <div>
           <h1 className="text-2xl font-bold">Customer Master</h1>
           <p className="text-muted-foreground text-sm">Manage customers across all companies and regions</p>
+          <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>

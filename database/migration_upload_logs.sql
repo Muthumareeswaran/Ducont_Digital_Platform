@@ -2,7 +2,7 @@
 -- Run this if you already have the DDP database and want to add upload tracking.
 -- (This table is also included in the full ddp.sql schema.)
 
-USE DDP;
+USE ddp;
 
 CREATE TABLE IF NOT EXISTS upload_logs (
   id               INT AUTO_INCREMENT PRIMARY KEY,

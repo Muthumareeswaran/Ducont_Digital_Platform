@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { companiesApi, type Company } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
 const REGIONS = ["APAC", "USA", "IND", "ME", "EU"];
 const CURRENCIES = ["USD", "AED", "INR", "SGD", "EUR", "GBP"];
@@ -38,14 +39,15 @@ const emptyForm: FormData = {
 
 export default function CompanyMaster() {
   const qc = useQueryClient();
+  const { activeRegionId } = useApp();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Company | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["companies", search],
-    queryFn: () => companiesApi.list(search),
+    queryKey: ["companies", search, activeRegionId],
+    queryFn: () => companiesApi.list(search, activeRegionId ?? ''),
   });
 
   const createMutation = useMutation({
@@ -90,6 +92,7 @@ export default function CompanyMaster() {
         <div>
           <h1 className="text-2xl font-bold">Company Master</h1>
           <p className="text-muted-foreground text-sm">Manage companies, currencies and business regions</p>
+          <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Import</Button>
