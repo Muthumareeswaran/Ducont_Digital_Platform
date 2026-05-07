@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search, Upload, Eye } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Upload, Eye, Download, Globe } from "lucide-react";
+import MassUploadModal from "@/components/MassUploadModal";
+import * as XLSX from "xlsx";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { customersApi, type Customer } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
 
-const REGIONS = ["APAC", "USA", "IND", "ME", "EU"];
+const REGIONS = ["IND", "UAE", "SGP", "USA"];
 const INDUSTRIES = ["Consulting", "IT", "Banking", "Aviation", "Manufacturing", "Energy", "Retail", "Healthcare", "Government", "Technology"];
 const COUNTRIES = ["UAE", "USA", "India", "Singapore", "UK", "Saudi Arabia", "Qatar"];
 
@@ -22,16 +24,19 @@ const emptyForm: FormData = { code: "", name: "", industry: "", country: "", reg
 
 export default function CustomerMaster() {
   const qc = useQueryClient();
-  const { activeRegionId } = useApp();
+  const { getPermissions, activeRegion } = useApp();
+  const perm = getPermissions("/dashboard/masters/customer");
+  const activeRegionId = activeRegion?.id ?? '';
   const [search, setSearch] = useState("");
   const [filterRegion, setFilterRegion] = useState("all");
   const [open, setOpen] = useState(false);
+  const [massUpload, setMassUpload] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
   const { data = [], isLoading } = useQuery({
     queryKey: ["customers", search, activeRegionId],
-    queryFn: () => customersApi.list(search, activeRegionId ?? ''),
+    queryFn: () => customersApi.list(search, activeRegionId),
   });
 
   const filtered = filterRegion === "all" ? data : data.filter((c) => c.region === filterRegion);
@@ -51,6 +56,13 @@ export default function CustomerMaster() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["customers"] }),
   });
 
+  useEffect(() => {
+    if (!open || editing) return;
+    customersApi.nextCode().then(({ code }) => {
+      setForm((prev) => ({ ...prev, code }));
+    }).catch(() => {});
+  }, [open, editing]);
+
   const openAdd = () => { setEditing(null); setForm(emptyForm); setOpen(true); };
   const openEdit = (c: Customer) => {
     setEditing(c);
@@ -68,14 +80,32 @@ export default function CustomerMaster() {
   return (
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Customer Master</h1>
-          <p className="text-muted-foreground text-sm">Manage customers across all companies and regions</p>
-          <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
+        <div className="flex items-center gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Customer Master</h1>
+            <p className="text-muted-foreground text-sm">Manage customers across all companies and regions</p>
+          </div>
+          {activeRegionId && (
+            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-100 dark:border-blue-800">
+              <Globe className="w-3 h-3" />{activeRegionId} only
+            </span>
+          )}
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
-          <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Customer</Button>
+          {perm.can_read && filtered.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => {
+              const ws = XLSX.utils.json_to_sheet(filtered.map(({ id: _id, ...r }) => r));
+              const wb = XLSX.utils.book_new();
+              XLSX.utils.book_append_sheet(wb, ws, "Customers");
+              XLSX.writeFile(wb, "customers_export.xlsx");
+            }}><Download className="w-4 h-4 mr-2" />Export</Button>
+          )}
+          {perm.can_create && (
+            <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
+          )}
+          {perm.can_create && (
+            <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Customer</Button>
+          )}
         </div>
       </div>
 
@@ -131,9 +161,12 @@ export default function CustomerMaster() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon"><Eye className="w-4 h-4" /></Button>
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="w-4 h-4" /></Button>
-                        <Button variant="ghost" size="icon" className="text-destructive" onClick={() => deleteMutation.mutate(c.id)}><Trash2 className="w-4 h-4" /></Button>
+                        {perm.can_update && (
+                          <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="w-4 h-4" /></Button>
+                        )}
+                        {perm.can_delete && (
+                          <Button variant="ghost" size="icon" className="text-destructive" onClick={() => { if (confirm("Delete this customer?")) deleteMutation.mutate(c.id); }}><Trash2 className="w-4 h-4" /></Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -149,7 +182,11 @@ export default function CustomerMaster() {
           <DialogHeader><DialogTitle>{editing ? "Edit Customer" : "Add Customer"}</DialogTitle></DialogHeader>
           <div className="grid gap-3 py-2">
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label>Customer Code</Label><Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="CUST-001" /></div>
+              <div className="space-y-1">
+                <Label>Customer Code</Label>
+                <Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="Auto-generating…" />
+                {!editing && <p className="text-xs text-muted-foreground">Auto-generated · you can override</p>}
+              </div>
               <div className="space-y-1"><Label>Customer Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -179,6 +216,13 @@ export default function CustomerMaster() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <MassUploadModal
+        module="customers"
+        open={massUpload}
+        onClose={() => setMassUpload(false)}
+        onSuccess={() => qc.invalidateQueries({ queryKey: ["customers"] })}
+      />
     </div>
   );
 }

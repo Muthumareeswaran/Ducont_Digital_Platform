@@ -1,45 +1,91 @@
 <?php
 $db = getDB();
 
+if ($method === 'GET' && ($action ?? '') === 'next_code') {
+    $row  = $db->query("SELECT IFNULL(MAX(id),0)+1 AS next FROM employees")->fetch_assoc();
+    $code = 'EMP-' . str_pad((int)$row['next'], 3, '0', STR_PAD_LEFT);
+    success(['code' => $code]);
+}
+
 if ($method === 'GET') {
-    $search  = $_GET['search'] ?? '';
+    $search  = $_GET['search']     ?? '';
     $company = $_GET['company_id'] ?? '';
-    $scope   = $db->real_escape_string($_GET['scope_region'] ?? 'all');
-    if (!$scope) $scope = 'all';
-    $sql = "SELECT e.*, c.name AS company_name FROM employees e LEFT JOIN companies c ON e.company_id = c.id WHERE ('all' = '$scope' OR c.region = '$scope')";
+    $region  = strtoupper(trim($_GET['region'] ?? 'ALL'));
+    $sql = "SELECT e.*, c.name AS company_name, c.region AS company_region FROM employees e LEFT JOIN companies c ON e.company_id = c.id WHERE 1=1";
     if ($search) {
-        $s = $db->real_escape_string($search);
+        $s    = $db->real_escape_string($search);
         $sql .= " AND (e.name LIKE '%$s%' OR e.emp_code LIKE '%$s%' OR e.designation LIKE '%$s%' OR e.department LIKE '%$s%')";
     }
     if ($company) {
-        $cid = (int)$company;
+        $cid  = (int)$company;
         $sql .= " AND e.company_id = $cid";
+    }
+    if ($region !== 'ALL') {
+        $r = $db->real_escape_string($region);
+        $sql .= " AND c.region = '$r'";
     }
     $sql .= " ORDER BY e.name";
     $result = $db->query($sql);
-    $rows = [];
+    $rows   = [];
     while ($row = $result->fetch_assoc()) $rows[] = $row;
     success($rows);
 }
 
 if ($method === 'POST') {
-    $b = getBody();
-    $stmt = $db->prepare("INSERT INTO employees (emp_code,name,company_id,department,designation,cost_per_month,currency,join_date,active) VALUES (?,?,?,?,?,?,?,?,?)");
-    $active = (int)($b['active'] ?? 1);
-    $company_id = (int)($b['company_id'] ?? 0);
-    $cost = (float)($b['cost_per_month'] ?? 0);
-    $stmt->bind_param("ssissdssi", $b['emp_code'],$b['name'],$company_id,$b['department'],$b['designation'],$cost,$b['currency'],$b['join_date'],$active);
-    $stmt->execute();
-    success(['id' => $db->insert_id], 201);
+    $b          = getBody();
+    $required = ['emp_code', 'name', 'department', 'designation'];
+    $missing = [];
+    foreach ($required as $field) {
+        if (empty(trim((string)($b[$field] ?? '')))) $missing[] = $field;
+    }
+    if (!empty($missing)) error('Missing required fields: ' . implode(', ', $missing), 400);
+    try {
+        $active     = (int)($b['active']        ?? 1);
+        $company_id = (int)($b['company_id']    ?? 0);
+        $cost       = (float)($b['cost_per_month'] ?? 0);
+        $email      = $b['email']      ?? null;
+        $role       = $b['role']       ?? '';
+        $stmt = $db->prepare(
+            "INSERT INTO employees (emp_code,name,email,company_id,department,designation,role,cost_per_month,currency,join_date,active)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+        );
+        $stmt->bind_param("sssisssdssi",
+            $b['emp_code'], $b['name'], $email,
+            $company_id, $b['department'], $b['designation'], $role,
+            $cost, $b['currency'], $b['join_date'], $active
+        );
+        $stmt->execute();
+        success(['id' => $db->insert_id], 201);
+    } catch (mysqli_sql_exception $e) {
+        $msg = match((int)$e->getCode()) {
+            1062 => "This record already exists (duplicate code/email) — skipped.",
+            1048 => "A required field is empty — please check the template.",
+            1452 => "Referenced record not found (check company code or customer code).",
+            1406 => "A value is too long for its field — please check your data.",
+            default => "This row could not be saved — please check the data and try again.",
+        };
+        error($msg, 409);
+    } catch (Throwable $e) {
+        error_log('Employee insert error: ' . $e->getMessage());
+        error("Unexpected error — please try again or contact support.", 500);
+    }
 }
 
 if ($method === 'PUT' && $id) {
-    $b = getBody();
-    $stmt = $db->prepare("UPDATE employees SET emp_code=?,name=?,company_id=?,department=?,designation=?,cost_per_month=?,currency=?,join_date=?,active=? WHERE id=?");
-    $active = (int)($b['active'] ?? 1);
-    $company_id = (int)($b['company_id'] ?? 0);
-    $cost = (float)($b['cost_per_month'] ?? 0);
-    $stmt->bind_param("ssissdssii", $b['emp_code'],$b['name'],$company_id,$b['department'],$b['designation'],$cost,$b['currency'],$b['join_date'],$active,$id);
+    $b          = getBody();
+    $active     = (int)($b['active']           ?? 1);
+    $company_id = (int)($b['company_id']       ?? 0);
+    $cost       = (float)($b['cost_per_month'] ?? 0);
+    $email      = $b['email'] ?? null;
+    $role       = $b['role']  ?? '';
+    $stmt = $db->prepare(
+        "UPDATE employees SET emp_code=?,name=?,email=?,company_id=?,department=?,designation=?,role=?,cost_per_month=?,currency=?,join_date=?,active=? WHERE id=?"
+    );
+    $stmt->bind_param("sssisssdssii",
+        $b['emp_code'], $b['name'], $email,
+        $company_id, $b['department'], $b['designation'], $role,
+        $cost, $b['currency'], $b['join_date'], $active, $id
+    );
     $stmt->execute();
     success(['updated' => $stmt->affected_rows]);
 }

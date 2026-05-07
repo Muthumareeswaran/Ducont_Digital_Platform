@@ -26,7 +26,6 @@ const ROLES = [
   { value: "management", label: "Management" },
 ];
 
-// Columns shown in the table — maps to DB flags
 type ColKey = "visible" | "can_create" | "can_read" | "can_update" | "can_delete";
 const COLUMNS: { key: ColKey; label: string }[] = [
   { key: "visible",    label: "Visible" },
@@ -36,20 +35,16 @@ const COLUMNS: { key: ColKey; label: string }[] = [
   { key: "can_delete", label: "Delete"  },
 ];
 
-// "Visible" and "Read" both map to can_read in the DB
 function dbKey(col: ColKey): "can_read" | "can_create" | "can_update" | "can_delete" {
   return col === "visible" ? "can_read" : col;
 }
 
-// ─── Pending row state ────────────────────────────────────────────────────────
 interface PermRow { can_read: boolean; can_create: boolean; can_update: boolean; can_delete: boolean }
-type PendingMap = Record<number, PermRow>; // keyed by menu_id
+type PendingMap = Record<number, PermRow>;
 
 function getRowFromMatrix(
   access: Record<string, AccessMatrixEntry[]>,
-  role: string,
-  desig: string,
-  menuId: number,
+  role: string, desig: string, menuId: number,
 ): PermRow {
   const key   = `${role}|${desig}`;
   const rows  = access[key] ?? [];
@@ -63,8 +58,8 @@ function getRowFromMatrix(
   };
 }
 
-// ─── Circle toggle ────────────────────────────────────────────────────────────
-function CircleToggle({
+// ─── Checkbox toggle with SVG tick ───────────────────────────────────────────
+function CheckboxToggle({
   checked, disabled, onChange,
 }: { checked: boolean; disabled: boolean; onChange: () => void }) {
   return (
@@ -72,14 +67,20 @@ function CircleToggle({
       type="button"
       disabled={disabled}
       onClick={onChange}
-      className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all mx-auto
-        ${disabled ? "cursor-default opacity-60" : "cursor-pointer"}
+      className={`w-5 h-5 rounded flex items-center justify-center border-2 transition-all mx-auto
+        ${disabled ? "cursor-default opacity-50" : "cursor-pointer"}
         ${checked
-          ? "border-blue-600 bg-blue-600 hover:bg-blue-700 hover:border-blue-700"
-          : "border-gray-300 bg-white hover:border-blue-400"
+          ? "bg-blue-600 border-blue-600 hover:bg-blue-700 hover:border-blue-700"
+          : "bg-white border-gray-300 hover:border-blue-400"
         }`}
+      aria-checked={checked}
     >
-      {checked && <div className="w-2 h-2 rounded-full bg-white" />}
+      {checked && (
+        <svg width="11" height="8" viewBox="0 0 11 8" fill="none" aria-hidden>
+          <path d="M1 3.5L4 6.5L10 1" stroke="white" strokeWidth="1.8"
+                strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+      )}
     </button>
   );
 }
@@ -91,16 +92,12 @@ export default function MenuMaster() {
   const { toast } = useToast();
   const qc     = useQueryClient();
 
-  // Filter state
   const [selectedRole, setSelectedRole]   = useState("admin");
   const [selectedDesig, setSelectedDesig] = useState("Admin Manager");
+  const [pending, setPending]             = useState<PendingMap>({});
+  const [isDirty, setIsDirty]             = useState(false);
+  const [isSaving, setIsSaving]           = useState(false);
 
-  // Pending changes for the current role+desig view
-  const [pending, setPending]       = useState<PendingMap>({});
-  const [isDirty, setIsDirty]       = useState(false);
-  const [isSaving, setIsSaving]     = useState(false);
-
-  // Fetch matrix data
   const { data, isLoading } = useQuery({
     queryKey: ["menu-matrix"],
     queryFn: menuApi.matrix,
@@ -111,29 +108,39 @@ export default function MenuMaster() {
     onError: () => toast({ title: "Save failed", variant: "destructive" }),
   });
 
-  // When role changes, reset designation to first option for that role
+  // Menus relevant to this role (menus that appear in access matrix for selected role)
+  const filteredMenus = useMemo<MenuItem[]>(() => {
+    if (!data) return [];
+    const roleMenuIds = new Set<number>(
+      Object.entries(data.access)
+        .filter(([key]) => key.startsWith(selectedRole + "|"))
+        .flatMap(([, entries]) => entries.map((e) => e.menu_id))
+    );
+    // If no access entries yet for this role, show all menus so admin can configure them
+    if (roleMenuIds.size === 0) return data.menus;
+    return data.menus.filter((m) => roleMenuIds.has(m.id));
+  }, [data, selectedRole]);
+
   useEffect(() => {
     const desigs = ROLE_DESIGNATIONS[selectedRole] ?? [];
     setSelectedDesig(desigs[0]?.value ?? "");
   }, [selectedRole]);
 
-  // When role/designation/data changes, reset pending from matrix
   useEffect(() => {
     if (!data) return;
     const map: PendingMap = {};
-    data.menus.forEach((m) => {
+    filteredMenus.forEach((m) => {
       map[m.id] = getRowFromMatrix(data.access, selectedRole, selectedDesig, m.id);
     });
     setPending(map);
     setIsDirty(false);
-  }, [data, selectedRole, selectedDesig]);
+  }, [data, selectedRole, selectedDesig, filteredMenus]);
 
-  // Count visible screens (can_read = true)
   const visibleCount = useMemo(
     () => Object.values(pending).filter((r) => r.can_read).length,
     [pending],
   );
-  const totalCount = data?.menus.length ?? 0;
+  const totalCount = filteredMenus.length;
 
   const handleToggle = (menuId: number, col: ColKey) => {
     if (!perm.can_update) return;
@@ -142,13 +149,9 @@ export default function MenuMaster() {
     const newVal = !cur[db];
     const next: PermRow = { ...cur, [db]: newVal };
 
-    // Turning off can_read (Visible or Read) clears all flags
     if (db === "can_read" && !newVal) {
-      next.can_create = false;
-      next.can_update = false;
-      next.can_delete = false;
+      next.can_create = false; next.can_update = false; next.can_delete = false;
     }
-    // Turning on create/update/delete implicitly enables read
     if ((db === "can_create" || db === "can_update" || db === "can_delete") && newVal) {
       next.can_read = true;
     }
@@ -162,16 +165,12 @@ export default function MenuMaster() {
     setIsSaving(true);
     try {
       await Promise.all(
-        data.menus.map((m) => {
+        filteredMenus.map((m) => {
           const row = pending[m.id] ?? { can_read: false, can_create: false, can_update: false, can_delete: false };
           return setAccess.mutateAsync({
-            role: selectedRole,
-            designation: selectedDesig,
-            menu_id: m.id,
-            can_create: row.can_create,
-            can_read:   row.can_read,
-            can_update: row.can_update,
-            can_delete: row.can_delete,
+            role: selectedRole, designation: selectedDesig, menu_id: m.id,
+            can_create: row.can_create, can_read: row.can_read,
+            can_update: row.can_update, can_delete: row.can_delete,
           });
         }),
       );
@@ -224,38 +223,33 @@ export default function MenuMaster() {
         )}
       </div>
 
-      {/* ── Filter card ── */}
-      <div className="bg-white rounded-xl border border-border p-5 space-y-4">
-        <div>
-          <p className="text-sm font-semibold text-foreground">Filter by Role &amp; Designation</p>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Changes take effect on the user's next login or role switch.
-          </p>
+      {/* ── Filter card (A) ── */}
+      <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-5 mb-6">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">Filter by Role &amp; Designation</h3>
+            <p className="text-xs text-slate-400 mt-0.5">Changes take effect on the user's next login or role switch.</p>
+          </div>
+          {!isLoading && (
+            <Badge variant="secondary" className="text-xs font-medium px-3 py-1 h-8 rounded-lg">
+              {visibleCount} of {totalCount} screens visible
+            </Badge>
+          )}
         </div>
-
         <div className="flex flex-wrap items-end gap-4">
-          {/* Role */}
           <div className="space-y-1.5 min-w-[160px]">
             <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Role</label>
             <Select value={selectedRole} onValueChange={setSelectedRole}>
-              <SelectTrigger className="h-9 text-sm w-full">
-                <SelectValue />
-              </SelectTrigger>
+              <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {ROLES.map((r) => (
-                  <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                ))}
+                {ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
-
-          {/* Designation */}
           <div className="space-y-1.5 min-w-[190px]">
             <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Designation</label>
             <Select value={selectedDesig} onValueChange={setSelectedDesig}>
-              <SelectTrigger className="h-9 text-sm w-full">
-                <SelectValue />
-              </SelectTrigger>
+              <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {(ROLE_DESIGNATIONS[selectedRole] ?? []).map((d) => (
                   <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
@@ -263,15 +257,6 @@ export default function MenuMaster() {
               </SelectContent>
             </Select>
           </div>
-
-          {/* Visible count badge */}
-          {!isLoading && (
-            <div className="pb-0.5">
-              <Badge variant="secondary" className="text-xs font-medium px-3 py-1 h-9 rounded-lg">
-                {visibleCount} of {totalCount} screens visible
-              </Badge>
-            </div>
-          )}
         </div>
       </div>
 
@@ -281,45 +266,43 @@ export default function MenuMaster() {
           {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-12 w-full rounded-lg" />)}
         </div>
       ) : data && (
-        <div className="bg-white rounded-xl border border-border overflow-hidden">
+        <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
           <table className="w-full text-sm">
+            {/* B — distinct header */}
             <thead>
-              <tr className="border-b border-border bg-muted/30">
-                <th className="text-left px-5 py-3 font-semibold text-foreground min-w-[200px]">
-                  Screen Name
-                </th>
+              <tr className="bg-slate-50 dark:bg-slate-900/50">
+                <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider w-1/3">Screen Name</th>
                 {COLUMNS.map((col) => (
-                  <th key={col.key} className="text-center px-4 py-3 font-semibold text-foreground w-24">
-                    {col.label}
-                  </th>
+                  <th key={col.key} className="text-center px-4 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{col.label}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {data.menus.map((menu: MenuItem, idx: number) => {
+              {filteredMenus.map((menu: MenuItem, idx: number) => {
                 const row     = pending[menu.id] ?? { can_read: false, can_create: false, can_update: false, can_delete: false };
                 const visible = row.can_read;
+                /* C — alternating + hover; D — non-visible rows muted */
                 return (
                   <tr
                     key={menu.id}
-                    className={`border-b border-border last:border-0 transition-colors ${
-                      idx % 2 === 1 ? "bg-muted/10" : ""
-                    } ${visible ? "" : "opacity-50"}`}
+                    className={`border-b border-slate-100 dark:border-slate-700 transition-colors
+                      ${visible ? (idx % 2 === 0 ? 'bg-white dark:bg-slate-800' : 'bg-slate-50/50 dark:bg-slate-800/50') : 'opacity-40 pointer-events-none bg-slate-50 dark:bg-slate-900'}
+                      ${visible ? 'hover:bg-blue-50/30 dark:hover:bg-blue-900/10' : ''}`}
                   >
-                    <td className="px-5 py-3.5">
-                      <span className={`font-medium ${visible ? "text-foreground" : "text-muted-foreground"}`}>
+                    <td className="px-4 py-3">
+                      <span className={`font-medium ${visible ? "text-foreground" : "text-slate-400 italic"}`}>
                         {menu.menu_name}
+                        {!visible && <span className="ml-2 text-xs text-slate-300">(not visible)</span>}
                       </span>
                     </td>
                     {COLUMNS.map((col) => {
                       const db      = dbKey(col.key);
                       const checked = row[db];
-                      // Create/Update/Delete are disabled if can_read is off
                       const disabled = !perm.can_update ||
                         (col.key !== "visible" && col.key !== "can_read" && !row.can_read);
                       return (
-                        <td key={col.key} className="px-4 py-3.5 text-center">
-                          <CircleToggle
+                        <td key={col.key} className="px-4 py-3 text-center">
+                          <CheckboxToggle
                             checked={checked}
                             disabled={disabled}
                             onChange={() => handleToggle(menu.id, col.key)}
@@ -332,10 +315,24 @@ export default function MenuMaster() {
               })}
             </tbody>
           </table>
+          {/* E — second save button at bottom of table */}
+          {perm.can_update && (
+            <div className="flex justify-between items-center pt-4 px-4 pb-4 mt-2 border-t border-slate-200 dark:border-slate-700">
+              <p className="text-xs text-slate-400">Changes apply on next login or role switch</p>
+              <button
+                onClick={handleSave}
+                disabled={!isDirty || isSaving}
+                className="flex items-center gap-2 h-9 px-4 rounded-lg text-sm font-semibold text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{ background: "hsl(222, 60%, 20%)" }}
+              >
+                <Save className="w-4 h-4" />
+                {isSaving ? "Saving…" : "Save Changes"}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Dirty state reminder */}
       {isDirty && (
         <p className="text-xs text-amber-600 flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />

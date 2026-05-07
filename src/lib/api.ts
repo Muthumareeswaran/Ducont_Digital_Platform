@@ -151,6 +151,7 @@ export interface Company {
   id: number;
   code: string;
   name: string;
+  lob?: string;
   country: string;
   region: string;
   transaction_currency: string;
@@ -159,10 +160,12 @@ export interface Company {
 }
 
 export const companiesApi = {
-  list: (search = '', scope_region = '') => get<Company[]>('companies', { ...(search ? { search } : {}), ...(scope_region ? { scope_region } : {}) }),
+  list: (search = '', region = '') => get<Company[]>('companies', { ...(search ? { search } : {}), ...(region ? { region } : {}) }),
   create: (data: Omit<Company, 'id'>) => post<{ id: number }>('companies', data),
   update: (id: number, data: Partial<Company>) => put<{ updated: number }>('companies', id, data),
   remove: (id: number) => del<{ deleted: number }>('companies', id),
+  nextCode: (name: string, lob: string, region: string) =>
+    get<{ code: string }>('companies', { action: 'next_code', name, lob, region }),
 };
 
 // ─── Customers ────────────────────────────────────────────────
@@ -177,10 +180,11 @@ export interface Customer {
 }
 
 export const customersApi = {
-  list: (search = '', scope_region = '') => get<Customer[]>('customers', { ...(search ? { search } : {}), ...(scope_region ? { scope_region } : {}) }),
+  list: (search = '', region = '') => get<Customer[]>('customers', { ...(search ? { search } : {}), ...(region ? { region } : {}) }),
   create: (data: Omit<Customer, 'id'>) => post<{ id: number }>('customers', data),
   update: (id: number, data: Partial<Customer>) => put<{ updated: number }>('customers', id, data),
   remove: (id: number) => del<{ deleted: number }>('customers', id),
+  nextCode: () => get<{ code: string }>('customers', { action: 'next_code' }),
 };
 
 // ─── Employees ────────────────────────────────────────────────
@@ -188,10 +192,12 @@ export interface Employee {
   id: number;
   emp_code: string;
   name: string;
+  email?: string;
   company_id: number;
   company_name?: string;
   department: string;
   designation: string;
+  role?: string;
   cost_per_month: number;
   currency: string;
   join_date: string;
@@ -199,11 +205,12 @@ export interface Employee {
 }
 
 export const employeesApi = {
-  list: (search = '', company_id?: number, scope_region = '') =>
-    get<Employee[]>('employees', { ...(search ? { search } : {}), ...(company_id ? { company_id } : {}), ...(scope_region ? { scope_region } : {}) }),
+  list: (search = '', company_id?: number, region = '') =>
+    get<Employee[]>('employees', { ...(search ? { search } : {}), ...(company_id ? { company_id } : {}), ...(region ? { region } : {}) }),
   create: (data: Omit<Employee, 'id' | 'company_name'>) => post<{ id: number }>('employees', data),
   update: (id: number, data: Partial<Employee>) => put<{ updated: number }>('employees', id, data),
   remove: (id: number) => del<{ deleted: number }>('employees', id),
+  nextCode: () => get<{ code: string }>('employees', { action: 'next_code' }),
 };
 
 // ─── Revenue/Expense Codes ────────────────────────────────────
@@ -311,15 +318,17 @@ export interface Project {
   currency: string;
   start_date: string;
   end_date: string;
+  duration?: string;
   status: string;
   project_manager: string;
 }
 
 export const projectsApi = {
-  list: (search = '', scope_region = '') => get<Project[]>('projects', { ...(search ? { search } : {}), ...(scope_region ? { scope_region } : {}) }),
+  list: (search = '', region = '') => get<Project[]>('projects', { ...(search ? { search } : {}), ...(region ? { region } : {}) }),
   create: (data: Omit<Project, 'id' | 'company_name' | 'customer_name'>) => post<{ id: number }>('projects', data),
   update: (id: number, data: Partial<Project>) => put<{ updated: number }>('projects', id, data),
   remove: (id: number) => del<{ deleted: number }>('projects', id),
+  nextCode: () => get<{ code: string }>('projects', { action: 'next_code' }),
 };
 
 // ─── Resource Allocations ─────────────────────────────────────
@@ -397,10 +406,10 @@ export interface AppUser {
   email: string;
   full_name: string;
   role: string;
+  designation?: string;
   company_ids: string;
   region_ids: string;
   active: number;
-  plain_password?: string;
   created_at?: string;
 }
 
@@ -456,6 +465,36 @@ export const expensesApi = {
     post<{ id: number; exp_id: string }>('expenses', data),
   update: (id: number, data: Partial<Expense>) => put<{ updated: number }>('expenses', id, data),
   remove: (id: number) => del<{ deleted: number }>('expenses', id),
+};
+
+// ─── Admin Dashboard ─────────────────────────────────────────
+export interface AdminDashboardData {
+  kpi: {
+    companies: number;
+    customers: number;
+    employees: number;
+    projects: number;
+    regions_count: number;
+    new_this_month: number;
+    departments: number;
+    on_hold: number;
+  };
+  emp_by_company: { company_name: string; employee_count: number }[];
+  project_status: { name: string; value: number }[];
+  onboarding: { month: string; joiners: number }[];
+  menu_summary: {
+    role_name: string;
+    designation_name: string;
+    total_screens: number;
+    screens_create: number;
+    screens_read: number;
+    screens_update: number;
+    screens_delete: number;
+  }[];
+}
+
+export const adminDashboardApi = {
+  get: (region = '') => get<AdminDashboardData>('dashboard', { action: 'admin', ...(region ? { region } : {}) }),
 };
 
 // ─── Upload ───────────────────────────────────────────────────

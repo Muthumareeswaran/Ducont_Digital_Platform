@@ -65,27 +65,28 @@ function ensureRbacTables(mysqli $db): void {
     $missingNew = $db->query(
         "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='admin' AND designation='Admin Manager' AND menu_id=12"
     )->fetch_assoc()['n'];
+    $hasUpload  = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='admin' AND menu_id=13"
+    )->fetch_assoc()['n'];
     $acount = $db->query("SELECT COUNT(*) AS n FROM role_menu_access")->fetch_assoc()['n'];
 
-    if ((int)$acount === 0 || $wrongRows || (int)$missingNew === 0) {
+    if ((int)$acount === 0 || $wrongRows || (int)$missingNew === 0 || $hasUpload > 0) {
         $db->query("DELETE FROM role_menu_access");
         $db->query("INSERT INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
-            -- Admin Manager: 8 screens, full CRUD
+            -- Admin Manager: 7 screens (no Data Upload), full CRUD
             ('admin','Admin Manager',  1,  0,1,0,0),
             ('admin','Admin Manager',  2,  1,1,1,1),
             ('admin','Admin Manager',  3,  1,1,1,1),
             ('admin','Admin Manager',  4,  1,1,1,1),
             ('admin','Admin Manager',  9,  1,1,1,1),
             ('admin','Admin Manager', 12,  1,1,1,1),
-            ('admin','Admin Manager', 13,  1,1,1,1),
             ('admin','Admin Manager', 14,  1,1,1,1),
-            -- Admin Executive: 7 screens, CR only (no Dashboard)
+            -- Admin Executive: 6 screens, CR only (no Dashboard, no Data Upload)
             ('admin','Admin Executive',  2,  1,1,0,0),
             ('admin','Admin Executive',  3,  1,1,0,0),
             ('admin','Admin Executive',  4,  1,1,0,0),
             ('admin','Admin Executive',  9,  1,1,0,0),
             ('admin','Admin Executive', 12,  1,1,0,0),
-            ('admin','Admin Executive', 13,  1,1,0,0),
             ('admin','Admin Executive', 14,  1,1,0,0),
             -- Finance Manager: 7 screens, full CRUD
             ('finance','Finance Manager',  1,  0,1,0,0),
@@ -211,7 +212,7 @@ function fetchAvailableCompanies(mysqli $db, int $userId): array {
 // ─── Fetch available regions for a user ──────────────────────────────────────
 function fetchAvailableRegions(mysqli $db, int $userId): array {
     $res  = $db->query(
-        "SELECT r.id, r.name
+        "SELECT r.id AS region_id, r.name AS region_name
          FROM user_regions ur
          JOIN regions r ON r.id = ur.region_id
          WHERE ur.user_id = $userId AND r.active = 1
@@ -219,7 +220,7 @@ function fetchAvailableRegions(mysqli $db, int $userId): array {
     );
     $rows = [];
     while ($row = $res->fetch_assoc()) {
-        $rows[] = ['id' => $row['id'], 'name' => $row['name']];
+        $rows[] = ['id' => $row['region_id'], 'name' => $row['region_name']];
     }
     return $rows;
 }
