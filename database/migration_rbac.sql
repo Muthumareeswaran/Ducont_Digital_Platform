@@ -59,7 +59,9 @@ INSERT IGNORE INTO menus (id, menu_name, route_path, icon_name, group_label, dis
   (11, 'Project Costing',    '/dashboard/projects/costing',       'BarChart3',       'Projects', 42),
   (12, 'Users & RBAC',       '/dashboard/settings/users',         'UserCog',         'Settings', 50),
   (13, 'Data Upload',        '/dashboard/settings/upload',        'Upload',          'Settings', 51),
-  (14, 'Menu Master',        '/dashboard/settings/menus',         'Menu',            'Settings', 52);
+  (14, 'Menu Master',        '/dashboard/settings/menus',         'Menu',            'Settings', 52),
+  -- RBAC.md §1: Finance module — Expense is a distinct screen from Revenue & Expense Master
+  (15, 'Expense',            '/dashboard/finance/expense',        'Wallet',          'Finance',  33);
 
 -- ─── 5. Seed: Role-Menu Access (per RBAC_Requirements.md) ───
 -- Columns: role, designation, menu_id, can_create, can_read, can_update, can_delete
@@ -84,22 +86,20 @@ INSERT IGNORE INTO role_menu_access (role, designation, menu_id, can_create, can
 ('admin','Admin Executive', 13,  1,1,0,0),  -- Data Upload      CR
 ('admin','Admin Executive', 14,  1,1,0,0),  -- Menu Master      CR
 
--- ── Finance Manager — 6 screens, full CRUD ──────────────────
--- Screens: Dashboard, Revenue & Expense, Sales Contracts, Invoice & Billing, P&L Report, Data Upload
+-- ── Finance Manager — 5 screens, full CRUD ──────────────────
+-- Screens: Dashboard, Revenue & Expense, Sales Contracts, Invoice & Billing, P&L Report
 ('finance','Finance Manager',  1,  0,1,0,0),  -- Dashboard              R only
 ('finance','Finance Manager',  5,  1,1,1,1),  -- Revenue & Expense      CRUD
 ('finance','Finance Manager',  6,  1,1,1,1),  -- Sales Contracts        CRUD
 ('finance','Finance Manager',  7,  1,1,1,1),  -- Invoice & Billing      CRUD
 ('finance','Finance Manager',  8,  0,1,0,0),  -- P&L Report             R only (derived)
-('finance','Finance Manager', 13,  1,1,1,1),  -- Data Upload            CRUD
 
--- ── Finance Executive — 5 screens, CR only, no Dashboard ────
--- Screens: Revenue & Expense, Sales Contracts, Invoice & Billing, P&L Report, Data Upload
+-- ── Finance Executive — 4 screens, CR only, no Dashboard ────
+-- Screens: Revenue & Expense, Sales Contracts, Invoice & Billing, P&L Report
 ('finance','Finance Executive',  5,  1,1,0,0),  -- Revenue & Expense    CR
 ('finance','Finance Executive',  6,  1,1,0,0),  -- Sales Contracts      CR
 ('finance','Finance Executive',  7,  1,1,0,0),  -- Invoice & Billing    CR
 ('finance','Finance Executive',  8,  0,1,0,0),  -- P&L Report           R only
-('finance','Finance Executive', 13,  1,1,0,0),  -- Data Upload          CR
 
 -- ── HR Manager — 3 screens, full CRUD ───────────────────────
 -- Screens: Dashboard, Employee Master, Data Upload
@@ -111,6 +111,12 @@ INSERT IGNORE INTO role_menu_access (role, designation, menu_id, can_create, can
 -- Screens: Employee Master, Data Upload
 ('hr','HR Executive',  4,  1,1,0,0),  -- Employee Master CR
 ('hr','HR Executive', 13,  1,1,0,0),  -- Data Upload     CR
+
+-- ── Finance Manager — Expense screen (RBAC.md §2.3) ─────────
+('finance','Finance Manager',   15, 1,1,1,1),  -- Expense  CRUD
+
+-- ── Finance Executive — Expense screen (RBAC.md §2.3) ───────
+('finance','Finance Executive', 15, 1,1,0,0),  -- Expense  CR
 
 -- ── Management — 2 screens, R only ──────────────────────────
 -- Screens: Dashboard, Data Upload

@@ -11,8 +11,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { usersApi, companiesApi, AppUser } from "@/lib/api";
+import { usersApi, AppUser } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
+
+type Role = "Admin" | "Finance Manager" | "Finance Viewer" | "HR Manager" | "Project Manager" | "Read Only";
 
 const SYSTEM_ROLES = ["admin", "finance", "hr", "management"] as const;
 
@@ -51,26 +53,17 @@ function toggleItem(list: string[], item: string) {
 
 export default function UserManagement() {
   const qc = useQueryClient();
-  const { getPermissions, activeDesignation, activeRegion } = useApp();
-  const activeRegionId = activeRegion?.id ?? '';
+  const { activeRegionId, getPermissions, activeDesignation } = useApp();
   const perm = getPermissions("/dashboard/settings/users");
-
-  // Only Admin Manager can create/edit/delete
-  const isManager = activeDesignation === "Admin Manager";
-
-  const [search, setSearch]     = useState("");
-  const [open, setOpen]         = useState(false);
+  const isManager = activeDesignation.toLowerCase().includes("manager");
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm]         = useState<FormState>(emptyForm);
 
   const { data: users = [], isLoading } = useQuery({
-    queryKey: ["users", search],
-    queryFn: () => usersApi.list(search),
-  });
-
-  const { data: allCompanies = [] } = useQuery({
-    queryKey: ["companies"],
-    queryFn: () => companiesApi.list(),
+    queryKey: ["users", search, activeRegionId],
+    queryFn: () => usersApi.list(search, activeRegionId ?? ''),
   });
 
   const createMut = useMutation({
@@ -114,16 +107,10 @@ export default function UserManagement() {
   return (
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div>
-            <h1 className="text-2xl font-bold">Users &amp; RBAC</h1>
-            <p className="text-muted-foreground text-sm">Manage platform users and role-based access</p>
-          </div>
-          {activeRegionId && (
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-100 dark:border-blue-800">
-              <Globe className="w-3 h-3" />{activeRegionId} only
-            </span>
-          )}
+        <div>
+          <h1 className="text-2xl font-bold">User Management & RBAC</h1>
+          <p className="text-muted-foreground text-sm">Role-based access control at company, region and activity level</p>
+          <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
         </div>
         <div className="flex gap-2">
           {perm.can_read && users.length > 0 && (

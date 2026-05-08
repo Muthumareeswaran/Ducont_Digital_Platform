@@ -63,14 +63,15 @@ function KpiCard({
 
 // ─── Admin Dashboard ─────────────────────────────────────────────────────────
 export default function AdminDashboard() {
-  const { activeRegion, activeCompany } = useApp();
+  const { activeRegion, activeCompany, activeCompanyId } = useApp();
   const activeRegionId    = activeRegion?.id  ?? '';
   const activeCompanyName = activeCompany?.name ?? 'All';
+  const companyId         = activeCompanyId ?? 0;
   const [isDownloading, setIsDownloading] = useState(false);
 
   const { data, isLoading } = useQuery<AdminDashboardData>({
-    queryKey: ["admin-dashboard", activeRegionId],
-    queryFn: () => adminDashboardApi.get(activeRegionId),
+    queryKey: ["admin-dashboard", activeRegionId, companyId],
+    queryFn: () => adminDashboardApi.get(activeRegionId, companyId),
   });
 
   if (isLoading) {

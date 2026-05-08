@@ -170,3 +170,47 @@
     background-size: 32px 32px;
   }
 }
+
+/* ── Print Styles ─────────────────────────────────────────────── */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 1.2cm 1.5cm;
+  }
+
+  /* Preserve all background colors and images */
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Reset page background */
+  html, body {
+    background: white !important;
+  }
+
+  /* Remove scroll constraints so full content renders */
+  main {
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  /* Avoid page breaks inside cards and chart containers */
+  .rounded-2xl,
+  .rounded-xl,
+  .rounded-lg {
+    break-inside: avoid;
+  }
+
+  /* Remove shadows in print — they waste ink and look muddy */
+  * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* Recharts SVGs: fix sizing for print viewport */
+  .recharts-responsive-container {
+    width: 100% !important;
+    height: 220px !important;
+  }
+}

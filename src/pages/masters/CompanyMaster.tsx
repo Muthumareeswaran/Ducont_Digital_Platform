@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search, Upload, Download, Globe } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Upload, Download } from "lucide-react";
 import MassUploadModal from "@/components/MassUploadModal";
 import * as XLSX from "xlsx";
 import { Button } from "@/components/ui/button";
@@ -43,9 +43,8 @@ const emptyForm: FormData = {
 
 export default function CompanyMaster() {
   const qc = useQueryClient();
-  const { getPermissions, activeRegion } = useApp();
+  const { activeRegionId, getPermissions } = useApp();
   const perm = getPermissions("/dashboard/masters/company");
-  const activeRegionId = activeRegion?.id ?? '';
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [massUpload, setMassUpload] = useState(false);
@@ -54,7 +53,7 @@ export default function CompanyMaster() {
 
   const { data = [], isLoading } = useQuery({
     queryKey: ["companies", search, activeRegionId],
-    queryFn: () => companiesApi.list(search, activeRegionId),
+    queryFn: () => companiesApi.list(search, activeRegionId ?? ''),
   });
 
   const createMutation = useMutation({
@@ -103,16 +102,10 @@ export default function CompanyMaster() {
   return (
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div>
-            <h1 className="text-2xl font-bold">Company Master</h1>
-            <p className="text-muted-foreground text-sm">Manage companies, currencies and business regions</p>
-          </div>
-          {activeRegionId && (
-            <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 text-xs font-medium border border-blue-100 dark:border-blue-800">
-              <Globe className="w-3 h-3" />{activeRegionId} only
-            </span>
-          )}
+        <div>
+          <h1 className="text-2xl font-bold">Company Master</h1>
+          <p className="text-muted-foreground text-sm">Manage companies, currencies and business regions</p>
+          <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
         </div>
         <div className="flex gap-2">
           {perm.can_read && data.length > 0 && (

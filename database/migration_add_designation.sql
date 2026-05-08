@@ -1,7 +1,7 @@
 -- Migration: add designation column to users & set values per Agent-Login.md RBAC spec
 -- Run once on the existing DDP database in phpMyAdmin or via CLI
 
-USE DDP;
+USE ddp;
 
 ALTER TABLE users
   ADD COLUMN IF NOT EXISTS designation VARCHAR(60) DEFAULT '' AFTER role;

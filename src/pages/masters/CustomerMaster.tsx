@@ -24,9 +24,8 @@ const emptyForm: FormData = { code: "", name: "", industry: "", country: "", reg
 
 export default function CustomerMaster() {
   const qc = useQueryClient();
-  const { getPermissions, activeRegion } = useApp();
+  const { activeRegionId, getPermissions } = useApp();
   const perm = getPermissions("/dashboard/masters/customer");
-  const activeRegionId = activeRegion?.id ?? '';
   const [search, setSearch] = useState("");
   const [filterRegion, setFilterRegion] = useState("all");
   const [open, setOpen] = useState(false);
@@ -36,7 +35,7 @@ export default function CustomerMaster() {
 
   const { data = [], isLoading } = useQuery({
     queryKey: ["customers", search, activeRegionId],
-    queryFn: () => customersApi.list(search, activeRegionId),
+    queryFn: () => customersApi.list(search, activeRegionId ?? ''),
   });
 
   const filtered = filterRegion === "all" ? data : data.filter((c) => c.region === filterRegion);

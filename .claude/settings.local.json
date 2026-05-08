@@ -1,7 +1,17 @@
 {
   "permissions": {
     "allow": [
-      "PowerShell([System.IO.DriveInfo]::GetDrives\\(\\) | Select-Object Name, DriveType, IsReady)"
+      "PowerShell([System.IO.DriveInfo]::GetDrives\\(\\) | Select-Object Name, DriveType, IsReady)",
+      "Bash(mysql -u root --password=\"\" ddp)",
+      "PowerShell(Get-Command mysql -ErrorAction SilentlyContinue)",
+      "PowerShell(& \"C:\\\\Program Files\\\\MySQL\\\\MySQL Server 8.0\\\\bin\\\\mysql.exe\" -u root --password=\"\" ddp 2>&1)",
+      "Bash(npx tsc *)",
+      "Bash(php -l d:/ducont-digital-platform/backend/modules/companies.php)",
+      "Bash(php -l d:/ducont-digital-platform/backend/modules/customers.php)",
+      "Bash(php -l d:/ducont-digital-platform/backend/modules/employees.php)",
+      "Bash(php -l d:/ducont-digital-platform/backend/modules/projects.php)",
+      "Bash(php -l d:/ducont-digital-platform/backend/modules/users.php)",
+      "Bash(\"C:\\\\xampp\\\\mysql\\\\bin\\\\mysql.exe\" -u root --password=\"\" ddp -e \"ALTER TABLE companies ADD COLUMN IF NOT EXISTS lob VARCHAR\\(50\\) DEFAULT NULL AFTER name;\")"
     ]
   }
 }

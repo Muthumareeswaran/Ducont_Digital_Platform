@@ -9,15 +9,12 @@ if ($method === 'GET' && ($action ?? '') === 'next_code') {
 
 if ($method === 'GET') {
     $search = $_GET['search'] ?? '';
-    $region = strtoupper(trim($_GET['region'] ?? 'ALL'));
-    $sql = "SELECT * FROM customers WHERE 1=1";
+    $scope  = $db->real_escape_string($_GET['scope_region'] ?? 'all');
+    if (!$scope) $scope = 'all';
+    $sql = "SELECT * FROM customers WHERE ('all' = '$scope' OR region = '$scope')";
     if ($search) {
         $s = $db->real_escape_string($search);
         $sql .= " AND (name LIKE '%$s%' OR code LIKE '%$s%' OR industry LIKE '%$s%')";
-    }
-    if ($region !== 'ALL') {
-        $r = $db->real_escape_string($region);
-        $sql .= " AND region = '$r'";
     }
     $sql .= " ORDER BY name";
     $result = $db->query($sql);

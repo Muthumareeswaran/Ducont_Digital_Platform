@@ -3,6 +3,7 @@ $db = getDB();
 
 if ($method === 'GET') {
     $search = $_GET['search'] ?? '';
+    $region = strtoupper(trim($_GET['region'] ?? ($_GET['scope_region'] ?? 'ALL')));
     $sql = "SELECT sc.*, c.name AS customer_name, co.name AS company_name
             FROM sales_contracts sc
             LEFT JOIN customers c ON sc.customer_id = c.id
@@ -12,6 +13,12 @@ if ($method === 'GET') {
         $s = $db->real_escape_string($search);
         $sql .= " AND (sc.contract_no LIKE '%$s%' OR sc.description LIKE '%$s%' OR c.name LIKE '%$s%')";
     }
+    if ($region !== 'ALL') {
+        $r = $db->real_escape_string($region);
+        $sql .= " AND co.region = '$r'";
+    }
+    $cid = (int)($_GET['company_id'] ?? 0);
+    if ($cid) { $sql .= " AND sc.company_id = $cid"; }
     $sql .= " ORDER BY sc.start_date DESC";
     $result = $db->query($sql);
     $rows = [];

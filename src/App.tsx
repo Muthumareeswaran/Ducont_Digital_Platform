@@ -20,6 +20,7 @@ import RevenueExpenseMaster from "./pages/masters/RevenueExpenseMaster";
 import SalesContracts from "./pages/finance/SalesContracts";
 import InvoiceBilling from "./pages/finance/InvoiceBilling";
 import ProfitLossReport from "./pages/finance/ProfitLossReport";
+import Expense from "./pages/finance/Expense";
 
 // Projects
 import ProjectMaster from "./pages/projects/ProjectMaster";
@@ -56,6 +57,7 @@ const App = () => (
               <Route path="finance/contracts" element={<SalesContracts />} />
               <Route path="finance/invoices" element={<InvoiceBilling />} />
               <Route path="finance/pnl" element={<ProfitLossReport />} />
+              <Route path="finance/expense" element={<Expense />} />
 
               {/* Projects */}
               <Route path="projects/master" element={<ProjectMaster />} />

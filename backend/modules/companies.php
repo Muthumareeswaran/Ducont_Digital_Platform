@@ -20,15 +20,12 @@ if ($method === 'GET') {
         success(['code' => $code]);
     }
     $search = $_GET['search'] ?? '';
-    $region = strtoupper(trim($_GET['region'] ?? 'ALL'));
-    $sql = "SELECT * FROM companies WHERE 1=1";
+    $scope  = $db->real_escape_string($_GET['scope_region'] ?? 'all');
+    if (!$scope) $scope = 'all';
+    $sql = "SELECT * FROM companies WHERE ('all' = '$scope' OR region = '$scope')";
     if ($search) {
         $s = $db->real_escape_string($search);
         $sql .= " AND (name LIKE '%$s%' OR code LIKE '%$s%' OR region LIKE '%$s%')";
-    }
-    if ($region !== 'ALL') {
-        $r = $db->real_escape_string($region);
-        $sql .= " AND region = '$r'";
     }
     $sql .= " ORDER BY region, code";
     $result = $db->query($sql);

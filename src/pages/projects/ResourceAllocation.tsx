@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { allocationsApi, projectsApi, employeesApi, type Allocation } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
 
 type FormData = {
   project_id: number; employee_id: number; role: string;
@@ -22,12 +23,15 @@ const emptyForm: FormData = {
 
 export default function ResourceAllocation() {
   const qc = useQueryClient();
+  const { activeRegionId, activeCompanyId } = useApp();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const { data: projects = [] } = useQuery({ queryKey: ["projects"], queryFn: () => projectsApi.list() });
-  const { data: employees = [] } = useQuery({ queryKey: ["employees"], queryFn: () => employeesApi.list() });
+  const companyId = activeCompanyId ?? 0;
+
+  const { data: projects = [] } = useQuery({ queryKey: ["projects", activeRegionId, companyId], queryFn: () => projectsApi.list('', activeRegionId ?? '', companyId) });
+  const { data: employees = [] } = useQuery({ queryKey: ["employees", activeRegionId], queryFn: () => employeesApi.list('', undefined, activeRegionId ?? '') });
   const { data = [], isLoading } = useQuery({
     queryKey: ["allocations"],
     queryFn: () => allocationsApi.list(),

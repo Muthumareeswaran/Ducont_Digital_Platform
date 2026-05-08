@@ -3,7 +3,7 @@
 -- (Revenue registers, Cost reports, Manpower costs, Cloud costing, etc.)
 -- Run if you already have the DDP database.
 
-USE DDP;
+USE ddp;
 
 CREATE TABLE IF NOT EXISTS financial_entries (
   id           INT AUTO_INCREMENT PRIMARY KEY,

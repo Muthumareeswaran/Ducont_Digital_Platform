@@ -7,11 +7,16 @@ import { useApp } from "@/contexts/AppContext";
 
 const DashboardLayout = () => {
   const isMobile = useIsMobile();
-  const { isLoggedIn, getPermissions } = useApp();
+  const { isLoggedIn, activeCompanyId, activeRegionId, getPermissions } = useApp();
   const location = useLocation();
 
   if (!isLoggedIn) {
     return <Navigate to="/" state={{ from: location }} replace />;
+  }
+
+  // Context not yet selected → send to picker before any dashboard screen
+  if (!activeCompanyId || !activeRegionId) {
+    return <Navigate to="/select-context" replace />;
   }
 
   // Derive the route key from the current path
@@ -36,9 +41,13 @@ const DashboardLayout = () => {
   return (
     <SidebarProvider>
       <div className="min-h-screen flex w-full">
-        <AppSidebar />
-        <div className={`flex-1 flex flex-col min-w-0 ${isMobile ? "pl-14" : ""}`}>
-          <TopNavbar />
+        <div className="print:hidden">
+          <AppSidebar />
+        </div>
+        <div className={`flex-1 flex flex-col min-w-0 print:pl-0 ${isMobile ? "pl-14" : ""}`}>
+          <div className="print:hidden">
+            <TopNavbar />
+          </div>
           <main className="flex-1 bg-background overflow-auto">
             <Outlet />
           </main>

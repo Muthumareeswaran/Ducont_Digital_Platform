@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(\"/c/Program Files/MySQL/MySQL Server 8.0/bin/mysql\" -u root --password=\"\" ddp -e \"ALTER TABLE projects ADD COLUMN IF NOT EXISTS duration VARCHAR\\(100\\) DEFAULT NULL AFTER end_date;\")"
+    ]
+  }
+}

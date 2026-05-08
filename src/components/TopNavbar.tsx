@@ -19,7 +19,6 @@ const TopNavbar = () => {
     allRoles,
     switchRole,
     logout,
-    // Req 2: context
     activeCompany, activeRegion,
     requiresContextSelection,
   } = useApp();

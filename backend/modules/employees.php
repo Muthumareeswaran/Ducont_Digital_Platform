@@ -8,10 +8,13 @@ if ($method === 'GET' && ($action ?? '') === 'next_code') {
 }
 
 if ($method === 'GET') {
-    $search  = $_GET['search']     ?? '';
+    $search  = $_GET['search'] ?? '';
     $company = $_GET['company_id'] ?? '';
-    $region  = strtoupper(trim($_GET['region'] ?? 'ALL'));
-    $sql = "SELECT e.*, c.name AS company_name, c.region AS company_region FROM employees e LEFT JOIN companies c ON e.company_id = c.id WHERE 1=1";
+    $region  = strtoupper(trim($_GET['region'] ?? ($_GET['scope_region'] ?? 'ALL')));
+    $sql = "SELECT e.*, c.name AS company_name, c.region AS company_region
+            FROM employees e
+            LEFT JOIN companies c ON e.company_id = c.id
+            WHERE 1=1";
     if ($search) {
         $s    = $db->real_escape_string($search);
         $sql .= " AND (e.name LIKE '%$s%' OR e.emp_code LIKE '%$s%' OR e.designation LIKE '%$s%' OR e.department LIKE '%$s%')";

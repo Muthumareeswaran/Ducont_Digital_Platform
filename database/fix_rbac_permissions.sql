@@ -12,7 +12,7 @@ TRUNCATE TABLE role_menu_access;
 --  4  Employee Master   12  Users & RBAC
 --  5  Revenue & Expense 13  Data Upload
 --  6  Sales Contracts   14  Menu Master
---  7  Invoice & Billing
+--  7  Invoice & Billing 15  Expense  (RBAC.md §2.3)
 --  8  P&L Report
 
 INSERT INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
@@ -36,22 +36,20 @@ INSERT INTO role_menu_access (role, designation, menu_id, can_create, can_read, 
 ('admin','Admin Executive', 13,  1,1,0,0), -- Data Upload      CR
 ('admin','Admin Executive', 14,  1,1,0,0), -- Menu Master      CR
 
--- ── Finance Manager — 7 screens, full CRUD ──────────────────
+-- ── Finance Manager — 6 screens, full CRUD ──────────────────
 ('finance','Finance Manager',  1,  0,1,0,0), -- Dashboard       R only
 ('finance','Finance Manager',  5,  1,1,1,1), -- Revenue&Expense CRUD
 ('finance','Finance Manager',  6,  1,1,1,1), -- Sales Contracts CRUD
 ('finance','Finance Manager',  7,  1,1,1,1), -- Invoice&Billing CRUD
 ('finance','Finance Manager',  8,  0,1,0,0), -- P&L Report      R only
-('finance','Finance Manager', 12,  1,1,1,1), -- Users & RBAC    CRUD
-('finance','Finance Manager', 13,  1,1,1,1), -- Data Upload     CRUD
+('finance','Finance Manager', 15,  1,1,1,1), -- Expense         CRUD
 
--- ── Finance Executive — 6 screens, CR only, no Dashboard ────
+-- ── Finance Executive — 5 screens, CR only, no Dashboard ────
 ('finance','Finance Executive',  5,  1,1,0,0), -- Revenue&Expense CR
 ('finance','Finance Executive',  6,  1,1,0,0), -- Sales Contracts CR
 ('finance','Finance Executive',  7,  1,1,0,0), -- Invoice&Billing CR
 ('finance','Finance Executive',  8,  0,1,0,0), -- P&L Report      R only
-('finance','Finance Executive', 12,  1,1,0,0), -- Users & RBAC    CR
-('finance','Finance Executive', 13,  1,1,0,0), -- Data Upload     CR
+('finance','Finance Executive', 15,  1,1,0,0), -- Expense         CR
 
 -- ── HR Manager — 4 screens, full CRUD ───────────────────────
 ('hr','HR Manager',  1,  0,1,0,0), -- Dashboard        R only

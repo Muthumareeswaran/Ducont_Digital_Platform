@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Eye, Search, Upload, Download, Globe } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Upload, Download, Globe } from "lucide-react";
 import MassUploadModal from "@/components/MassUploadModal";
 import * as XLSX from "xlsx";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { projectsApi, companiesApi, customersApi, type Project } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
 
-const LOBS = ["Service", "Product", "Consulting", "FSM"];
+const LOBS = ["Service", "Products", "Consulting", "FSM"];
 const STATUSES = ["active", "on-hold", "completed", "cancelled"];
 const CURRENCIES = ["USD", "AED", "INR", "SGD"];
 
@@ -45,8 +45,8 @@ function calcDuration(start: string, end: string): string {
 const statusColor = (s: string) => ({
   active: "bg-green-100 text-green-800",
   completed: "bg-blue-100 text-blue-800",
-  on_hold: "bg-yellow-100 text-yellow-800",
-  planning: "bg-gray-100 text-gray-800",
+  "on-hold": "bg-yellow-100 text-yellow-800",
+  cancelled: "bg-red-100 text-red-800",
 }[s?.toLowerCase()] ?? "bg-gray-100 text-gray-700");
 
 const fmt = (n: number, cur: string) =>
@@ -54,9 +54,8 @@ const fmt = (n: number, cur: string) =>
 
 export default function ProjectMaster() {
   const qc = useQueryClient();
-  const { getPermissions, activeRegion } = useApp();
+  const { activeRegionId, activeCompanyId, getPermissions } = useApp();
   const perm = getPermissions("/dashboard/projects/master");
-  const activeRegionId = activeRegion?.id ?? '';
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
   const [open, setOpen] = useState(false);
@@ -64,11 +63,13 @@ export default function ProjectMaster() {
   const [editing, setEditing] = useState<Project | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId) });
-  const { data: customers = [] } = useQuery({ queryKey: ["customers", activeRegionId], queryFn: () => customersApi.list('', activeRegionId) });
+  const companyId = activeCompanyId ?? 0;
+
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId ?? '') });
+  const { data: customers = [] } = useQuery({ queryKey: ["customers", activeRegionId], queryFn: () => customersApi.list('', activeRegionId ?? '') });
   const { data = [], isLoading } = useQuery({
-    queryKey: ["projects", search, activeRegionId],
-    queryFn: () => projectsApi.list(search, activeRegionId),
+    queryKey: ["projects", search, activeRegionId, companyId],
+    queryFn: () => projectsApi.list(search, activeRegionId ?? '', companyId),
   });
 
   const filtered = filterStatus === "all" ? data : data.filter((p) => p.status?.toLowerCase() === filterStatus);
@@ -126,14 +127,16 @@ export default function ProjectMaster() {
         <div className="flex gap-2">
           {perm.can_read && filtered.length > 0 && (
             <Button size="sm" variant="outline" onClick={() => {
-              const ws = XLSX.utils.json_to_sheet(filtered.map(({ id: _id, ...r }) => r));
+              const ws = XLSX.utils.json_to_sheet(filtered.map(({ id: _id, ...row }) => row));
               const wb = XLSX.utils.book_new();
               XLSX.utils.book_append_sheet(wb, ws, "Projects");
               XLSX.writeFile(wb, "projects_export.xlsx");
             }}><Download className="w-4 h-4 mr-2" />Export</Button>
           )}
           {perm.can_create && (
-            <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
+            <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}>
+              <Upload className="w-4 h-4 mr-2" />Mass Upload
+            </Button>
           )}
           {perm.can_create && (
             <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />New Project</Button>
@@ -144,7 +147,7 @@ export default function ProjectMaster() {
       <div className="grid grid-cols-4 gap-4">
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total Projects</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.length}</p></CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Active</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-green-600">{data.filter((p) => p.status?.toLowerCase() === "active").length}</p></CardContent></Card>
-        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Planning</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-gray-600">{data.filter((p) => p.status?.toLowerCase() === "planning").length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">On Hold</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-yellow-600">{data.filter((p) => p.status?.toLowerCase() === "on-hold").length}</p></CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Completed</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-blue-600">{data.filter((p) => p.status?.toLowerCase() === "completed").length}</p></CardContent></Card>
       </div>
 
@@ -181,7 +184,13 @@ export default function ProjectMaster() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filtered.map((p) => (
+                {filtered.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                      No projects found
+                    </TableCell>
+                  </TableRow>
+                ) : filtered.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell className="font-mono text-sm">{p.project_code}</TableCell>
                     <TableCell className="font-medium max-w-[180px] truncate">{p.name}</TableCell>
@@ -190,7 +199,7 @@ export default function ProjectMaster() {
                     <TableCell><Badge variant="secondary">{p.lob}</Badge></TableCell>
                     <TableCell>{p.project_manager}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmt(Number(p.budget), p.currency)}</TableCell>
-                    <TableCell><Badge className={statusColor(p.status)}>{p.status}</Badge></TableCell>
+                    <TableCell><Badge className={statusColor(p.status)}>{p.status.replace("-", " ")}</Badge></TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
                         {perm.can_update && (

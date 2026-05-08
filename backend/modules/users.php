@@ -5,6 +5,9 @@ if ($method === 'GET') {
     $search = $_GET['search'] ?? '';
     $sql = "SELECT id, username, email, full_name, role, designation, company_ids, region_ids, active, created_at
             FROM users WHERE 1=1";
+    $scope  = $db->real_escape_string($_GET['scope_region'] ?? 'all');
+    if (!$scope) $scope = 'all';
+    $sql = "SELECT id, username, email, full_name, role, company_ids, region_ids, active, plain_password, created_at FROM users WHERE ('all' = '$scope' OR FIND_IN_SET('$scope', region_ids))";
     if ($search) {
         $s    = $db->real_escape_string($search);
         $sql .= " AND (username LIKE '%$s%' OR email LIKE '%$s%' OR full_name LIKE '%$s%')";

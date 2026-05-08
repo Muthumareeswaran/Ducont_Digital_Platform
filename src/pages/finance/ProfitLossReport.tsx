@@ -1,14 +1,18 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Filter, TrendingUp } from "lucide-react";
+import { Download, Filter, TrendingUp, Upload, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { financialApi, FinancialRow, BusinessSummaryRow } from "@/lib/api";
+import { financialApi, companiesApi, FinancialRow, BusinessSummaryRow } from "@/lib/api";
+import { useApp } from "@/contexts/AppContext";
+import { exportToExcel, downloadTemplate, parseExcelFile } from "@/lib/exportUtils";
+import { useToast } from "@/hooks/use-toast";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -415,26 +419,139 @@ function BusinessSummary({ summaryData, fyYear }: { summaryData: BusinessSummary
   );
 }
 
+const PNL_IMPORT_COLUMNS = [
+  { key: "Company Code", label: "Company Code" },
+  { key: "LOB",          label: "LOB (FSM/Consulting/Services/Products)" },
+  { key: "FY Year",      label: "FY Year (e.g. 2025)" },
+  { key: "Month",        label: "Month (1-12)" },
+  { key: "Revenue",      label: "Revenue" },
+  { key: "Cost of Sales", label: "Cost of Sales" },
+  { key: "Gross Profit", label: "Gross Profit" },
+  { key: "SG&A",         label: "SG&A" },
+  { key: "Net Margin",   label: "Net Margin" },
+  { key: "Headcount",    label: "Headcount" },
+  { key: "Currency",     label: "Currency" },
+];
+
 // ─── Main Page ────────────────────────────────────────────────
 
 export default function ProfitLossReport() {
-  const [fy, setFy] = useState("2025-26");
-  const [activeLOB, setActiveLOB] = useState("FSM");
-  const [activeRegion, setActiveRegion] = useState("ME");
+  const { activeRegionId, activeCompanyId } = useApp();
+  const { toast } = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const [fy, setFy]           = useState("2025-26");
+  const [activeLOB, setActiveLOB]   = useState("FSM");
+  const [activeRegion, setActiveRegion] = useState(activeRegionId ?? "ME");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importing, setImporting]   = useState(false);
 
   const fyYear = parseInt(fy.split("-")[0]);
 
+  const companyId = activeCompanyId ?? 0;
+
   const { data: pnlData = [], isLoading: loadingPnl } = useQuery({
-    queryKey: ["financial", "pnl", fyYear],
-    queryFn: () => financialApi.pnl({ fy_year: fyYear }),
+    queryKey: ["financial", "pnl", fyYear, activeRegionId, companyId],
+    queryFn: () => financialApi.pnl({ fy_year: fyYear, region: activeRegion, company_id: companyId }),
     staleTime: 60_000,
   });
 
   const { data: summaryData = [] } = useQuery({
-    queryKey: ["financial", "summary", fyYear],
-    queryFn: () => financialApi.summary(fyYear),
+    queryKey: ["financial", "summary", fyYear, activeRegionId, companyId],
+    queryFn: () => financialApi.summary(fyYear, activeRegion !== "ALL" ? activeRegion : undefined),
     staleTime: 60_000,
   });
+
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId ?? '') });
+
+  // ── Export ─────────────────────────────────────────────────────
+  const handleExport = () => {
+    if (activeLOB === "overall") {
+      // Overall Summary tab → export the full business summary matrix
+      if (!summaryData.length) {
+        toast({ title: "No data to export", variant: "destructive" }); return;
+      }
+      const rows = summaryData.map(r => ({
+        "LOB":          r.lob,
+        "Region":       r.region,
+        "Revenue":      r.revenue,
+        "Gross Profit": r.gross_profit,
+        "Net Margin":   r.net_margin,
+      }));
+      exportToExcel(`pnl_overall_${fy}.xlsx`, rows);
+    } else {
+      // LOB tab → export the monthly detail rows for the active LOB + region
+      const filtered = pnlData.filter(d =>
+        d.lob === activeLOB && (activeRegion === "ALL" || d.region === activeRegion)
+      );
+      if (!filtered.length) {
+        toast({ title: "No data to export for the selected view", variant: "destructive" }); return;
+      }
+      const rows = filtered.map(r => ({
+        "LOB":           r.lob,
+        "Region":        r.region,
+        "FY Year":       r.fy_year,
+        "Month":         r.month,
+        "Revenue":       r.revenue,
+        "Cost of Sales": r.cost_of_sales,
+        "Gross Profit":  r.gross_profit,
+        "SG&A":          r.sg_and_a,
+        "Net Margin":    r.net_margin,
+        "Headcount":     r.headcount,
+        "Currency":      r.currency,
+      }));
+      exportToExcel(`pnl_${activeLOB}_${activeRegion}_${fy}.xlsx`, rows);
+    }
+  };
+
+  // ── Import ────────────────────────────────────────────────────
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImporting(true);
+    try {
+      const allRows = await parseExcelFile(file);
+      const rows = allRows.filter(r => !String(r["Company Code"] ?? "").startsWith("("));
+      let created = 0;
+      const errors: string[] = [];
+
+      for (const row of rows) {
+        const codeVal = String(row["Company Code"] ?? "").trim();
+        const co = companies.find(c => c.code.toLowerCase() === codeVal.toLowerCase());
+        if (!co) { errors.push(`Company code not found: "${codeVal}"`); continue; }
+        try {
+          await financialApi.create({
+            company_id:    co.id,
+            lob:           String(row["LOB"] ?? "").trim(),
+            fy_year:       parseInt(String(row["FY Year"] ?? "2025").trim()) || 2025,
+            month:         parseInt(String(row["Month"] ?? "1").trim()) || 1,
+            revenue:       parseFloat(String(row["Revenue"] ?? "0").trim()) || 0,
+            cost_of_sales: parseFloat(String(row["Cost of Sales"] ?? "0").trim()) || 0,
+            gross_profit:  parseFloat(String(row["Gross Profit"] ?? "0").trim()) || 0,
+            sg_and_a:      parseFloat(String(row["SG&A"] ?? "0").trim()) || 0,
+            net_margin:    parseFloat(String(row["Net Margin"] ?? "0").trim()) || 0,
+            headcount:     parseInt(String(row["Headcount"] ?? "0").trim()) || 0,
+            currency:      String(row["Currency"] ?? "USD").trim(),
+          });
+          created++;
+        } catch {
+          errors.push(`Save failed for company code "${codeVal}"`);
+        }
+      }
+
+      const desc = errors.length
+        ? `${created} created, ${errors.length} skipped — ${errors[0]}`
+        : `${created} records created`;
+      toast({ title: "Import complete", description: desc, variant: errors.length && !created ? "destructive" : "default" });
+      if (errors.length) console.warn("P&L import errors:", errors);
+      setImportOpen(false);
+    } catch (err) {
+      toast({ title: "Import failed", description: String(err), variant: "destructive" });
+    } finally {
+      setImporting(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
 
   return (
     <div className="p-6 space-y-4">
@@ -452,9 +569,45 @@ export default function ProfitLossReport() {
               <SelectItem value="2024-25">FY 2024-25</SelectItem>
             </SelectContent>
           </Select>
-          <Button variant="outline" size="sm"><Download className="w-4 h-4 mr-2" />Export</Button>
+          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+            <Upload className="w-4 h-4 mr-2" />Import
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleExport}>
+            <Download className="w-4 h-4 mr-2" />Export
+          </Button>
         </div>
       </div>
+
+      {/* ── Import Dialog ──────────────────────────────────────── */}
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Import Financial Data</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="rounded-lg border p-4 space-y-2 bg-muted/30">
+              <p className="text-sm font-medium">Step 1 — Download the template</p>
+              <p className="text-xs text-muted-foreground">
+                Use the exact Company Code from the Company Master. Month is a number 1–12.
+              </p>
+              <Button variant="outline" size="sm" onClick={() => downloadTemplate("pnl_template.xlsx", PNL_IMPORT_COLUMNS)}>
+                <FileSpreadsheet className="w-4 h-4 mr-2" />Download Template
+              </Button>
+            </div>
+            <div className="rounded-lg border p-4 space-y-2">
+              <p className="text-sm font-medium">Step 2 — Upload filled template</p>
+              <p className="text-xs text-muted-foreground">Accepted: .xlsx or .xls</p>
+              <input ref={fileRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImportFile} />
+              <Button variant="outline" size="sm" disabled={importing} onClick={() => fileRef.current?.click()}>
+                <Upload className="w-4 h-4 mr-2" />{importing ? "Importing…" : "Choose File & Import"}
+              </Button>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setImportOpen(false)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Tabs value={activeLOB} onValueChange={(v) => { setActiveLOB(v); setActiveRegion(LOB_CONFIGS.find((l) => l.key === v)?.regions[0] ?? "ME"); }}>
         <TabsList>
