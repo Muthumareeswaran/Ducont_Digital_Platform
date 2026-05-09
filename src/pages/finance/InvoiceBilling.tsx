@@ -13,7 +13,8 @@ import { Separator } from "@/components/ui/separator";
 import { invoicesApi, companiesApi, customersApi, revCodesApi, type Invoice, type InvoiceLine } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useApp } from "@/contexts/AppContext";
-import { exportToExcel, downloadTemplate, parseExcelFile } from "@/lib/exportUtils";
+import { useLookups } from "@/hooks/useLookups";
+import { exportToExcel, downloadTemplateWithDropdowns, parseExcelFile } from "@/lib/exportUtils";
 
 const fmt = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
@@ -22,22 +23,8 @@ const statusColor = (s: string) =>
   ({ paid: "bg-green-100 text-green-800", sent: "bg-blue-100 text-blue-800",
      draft: "bg-gray-100 text-gray-800", overdue: "bg-red-100 text-red-800" }[s?.toLowerCase()] ?? "bg-gray-100 text-gray-700");
 
-const STATUSES   = ["draft", "sent", "paid", "overdue"];
-const CURRENCIES = ["USD", "AED", "INR", "SGD", "EUR", "GBP"];
-const LOBS       = ["FSM", "Consulting", "Products", "Services", "Other"];
+const STATUSES = ["draft", "sent", "paid", "overdue"];
 
-const IMPORT_COLUMNS = [
-  { key: "Company",         label: "Company" },
-  { key: "Customer",        label: "Customer" },
-  { key: "LOB",             label: "LOB" },
-  { key: "Invoice Date",    label: "Invoice Date (YYYY-MM-DD)" },
-  { key: "Due Date",        label: "Due Date (YYYY-MM-DD)" },
-  { key: "Currency",        label: "Currency" },
-  { key: "Amount",          label: "Amount" },
-  { key: "Tax Amount",      label: "Tax Amount" },
-  { key: "Status",          label: "Status (draft/sent/paid/overdue)" },
-  { key: "Contract Period", label: "Contract Period" },
-];
 
 type LineForm = { rev_code_id: number; description: string; quantity: number; unit_price: number; amount: number };
 type InvoiceForm = {
@@ -60,7 +47,8 @@ const emptyForm = (): InvoiceForm => ({
 export default function InvoiceBilling() {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { activeRegionId, activeCompanyId } = useApp();
+  const { activeRegionId, currentUser } = useApp();
+  const lookups = useLookups();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [search, setSearch]       = useState("");
@@ -71,14 +59,13 @@ export default function InvoiceBilling() {
   const [form, setForm]           = useState<InvoiceForm>(emptyForm());
 
   const region = activeRegionId ?? '';
-  const companyId = activeCompanyId ?? 0;
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["invoices", search, region, companyId],
-    queryFn: () => invoicesApi.list(search, region, companyId),
+    queryKey: ["invoices", search, region, currentUser?.id],
+    queryFn: () => invoicesApi.list(search, region, currentUser?.id ?? 0),
   });
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies", region], queryFn: () => companiesApi.list('', region) });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", region, currentUser?.id], queryFn: () => companiesApi.list('', region, currentUser?.id ?? 0) });
   const { data: customers = [] } = useQuery({ queryKey: ["customers", region], queryFn: () => customersApi.list('', region) });
   const { data: revCodes  = [] } = useQuery({ queryKey: ["rev_codes", "revenue"], queryFn: () => revCodesApi.list("", "revenue") });
 
@@ -95,6 +82,20 @@ export default function InvoiceBilling() {
     },
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
+
+  // ── Template download ─────────────────────────────────────────
+  const handleDownloadTemplate = () => downloadTemplateWithDropdowns("invoice_template.xlsx", "Invoice", [
+    { key: "Company",         dropdown: companies.map(c => c.name) },
+    { key: "Customer",        dropdown: customers.map(c => c.name) },
+    { key: "LOB",             dropdown: lookups.lobs },
+    { key: "Invoice Date",    label: "Invoice Date (YYYY-MM-DD)" },
+    { key: "Due Date",        label: "Due Date (YYYY-MM-DD)" },
+    { key: "Currency",        dropdown: lookups.currencies },
+    { key: "Amount" },
+    { key: "Tax Amount" },
+    { key: "Status",          label: "Status (draft/sent/paid/overdue)", dropdown: STATUSES },
+    { key: "Contract Period" },
+  ]);
 
   // ── Export ────────────────────────────────────────────────────
   const handleExport = () => {
@@ -301,7 +302,7 @@ export default function InvoiceBilling() {
             <div className="rounded-lg border p-4 space-y-2 bg-muted/30">
               <p className="text-sm font-medium">Step 1 — Download the template</p>
               <p className="text-xs text-muted-foreground">Fill in Company and Customer names exactly as they appear in the system.</p>
-              <Button variant="outline" size="sm" onClick={() => downloadTemplate("invoice_template.xlsx", IMPORT_COLUMNS)}>
+              <Button variant="outline" size="sm" onClick={handleDownloadTemplate}>
                 <FileSpreadsheet className="w-4 h-4 mr-2" />Download Template
               </Button>
             </div>
@@ -363,14 +364,14 @@ export default function InvoiceBilling() {
                 <Label>LOB *</Label>
                 <Select value={form.lob || undefined} onValueChange={v => setForm(f => ({ ...f, lob: v }))}>
                   <SelectTrigger><SelectValue placeholder="Line of business" /></SelectTrigger>
-                  <SelectContent>{LOBS.map(l => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.lobs.map(l => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1">
                 <Label>Currency</Label>
                 <Select value={form.currency} onValueChange={v => setForm(f => ({ ...f, currency: v }))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{CURRENCIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.currencies.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1">

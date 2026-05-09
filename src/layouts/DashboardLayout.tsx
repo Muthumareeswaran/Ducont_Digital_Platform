@@ -7,15 +7,15 @@ import { useApp } from "@/contexts/AppContext";
 
 const DashboardLayout = () => {
   const isMobile = useIsMobile();
-  const { isLoggedIn, activeCompanyId, activeRegionId, getPermissions } = useApp();
+  const { isLoggedIn, activeRegionId, getPermissions } = useApp();
   const location = useLocation();
 
   if (!isLoggedIn) {
     return <Navigate to="/" state={{ from: location }} replace />;
   }
 
-  // Context not yet selected → send to picker before any dashboard screen
-  if (!activeCompanyId || !activeRegionId) {
+  // Region not yet selected → send to picker before any dashboard screen
+  if (!activeRegionId) {
     return <Navigate to="/select-context" replace />;
   }
 

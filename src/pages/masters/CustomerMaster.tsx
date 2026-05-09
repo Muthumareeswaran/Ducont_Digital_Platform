@@ -11,34 +11,37 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { customersApi, type Customer } from "@/lib/api";
+import { customersApi, companiesApi, type Customer } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
+import { useLookups } from "@/hooks/useLookups";
 
-const REGIONS = ["IND", "UAE", "SGP", "USA"];
-const INDUSTRIES = ["Consulting", "IT", "Banking", "Aviation", "Manufacturing", "Energy", "Retail", "Healthcare", "Government", "Technology"];
-const COUNTRIES = ["UAE", "USA", "India", "Singapore", "UK", "Saudi Arabia", "Qatar"];
+type FormData = Omit<Customer, "id" | "company_name">;
 
-type FormData = Omit<Customer, "id">;
-
-const emptyForm: FormData = { code: "", name: "", industry: "", country: "", region: "", active: 1 };
+const emptyForm: FormData = { code: "", name: "", company_id: null, industry: "", country: "", region: "", active: 1 };
 
 export default function CustomerMaster() {
   const qc = useQueryClient();
   const { activeRegionId, getPermissions } = useApp();
   const perm = getPermissions("/dashboard/masters/customer");
+  const lookups = useLookups();
   const [search, setSearch] = useState("");
-  const [filterRegion, setFilterRegion] = useState("all");
+  const [filterCompany, setFilterCompany] = useState<number | "all">("all");
   const [open, setOpen] = useState(false);
   const [massUpload, setMassUpload] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
+
+  const { data: allCompanies = [] } = useQuery({
+    queryKey: ["companies", activeRegionId],
+    queryFn: () => companiesApi.list("", activeRegionId ?? ""),
+  });
 
   const { data = [], isLoading } = useQuery({
     queryKey: ["customers", search, activeRegionId],
     queryFn: () => customersApi.list(search, activeRegionId ?? ''),
   });
 
-  const filtered = filterRegion === "all" ? data : data.filter((c) => c.region === filterRegion);
+  const filtered = filterCompany === "all" ? data : data.filter((c) => Number(c.company_id) === filterCompany);
 
   const createMutation = useMutation({
     mutationFn: (d: FormData) => customersApi.create(d),
@@ -55,6 +58,8 @@ export default function CustomerMaster() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["customers"] }),
   });
 
+  useEffect(() => { setFilterCompany("all"); }, [activeRegionId]);
+
   useEffect(() => {
     if (!open || editing) return;
     customersApi.nextCode().then(({ code }) => {
@@ -65,7 +70,7 @@ export default function CustomerMaster() {
   const openAdd = () => { setEditing(null); setForm(emptyForm); setOpen(true); };
   const openEdit = (c: Customer) => {
     setEditing(c);
-    setForm({ code: c.code, name: c.name, industry: c.industry, country: c.country, region: c.region, active: c.active });
+    setForm({ code: c.code, name: c.name, company_id: c.company_id, industry: c.industry, country: c.country, region: c.region, active: c.active });
     setOpen(true);
   };
 
@@ -120,11 +125,11 @@ export default function CustomerMaster() {
           <div className="flex items-center gap-3">
             <Search className="w-4 h-4 text-muted-foreground" />
             <Input placeholder="Search by name, code or industry..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
-            <Select value={filterRegion} onValueChange={setFilterRegion}>
-              <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+            <Select value={filterCompany === "all" ? "all" : String(filterCompany)} onValueChange={(v) => setFilterCompany(v === "all" ? "all" : +v)}>
+              <SelectTrigger className="w-44"><SelectValue placeholder="All Companies" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Regions</SelectItem>
-                {REGIONS.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
+                <SelectItem value="all">All Companies</SelectItem>
+                {allCompanies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -188,26 +193,46 @@ export default function CustomerMaster() {
               </div>
               <div className="space-y-1"><Label>Customer Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             </div>
+            <div className="space-y-1"><Label>Company <span className="text-muted-foreground text-xs">(optional)</span></Label>
+              <Select value={form.company_id ? String(form.company_id) : "none"} onValueChange={(v) => setForm({ ...form, company_id: v === "none" ? null : +v })}>
+                <SelectTrigger><SelectValue placeholder="Select company" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">None</SelectItem>
+                  {allCompanies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.code} — {c.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1"><Label>Industry</Label>
                 <Select value={form.industry} onValueChange={(v) => setForm({ ...form, industry: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{INDUSTRIES.map((i) => <SelectItem key={i} value={i}>{i}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.industries.map((i) => <SelectItem key={i} value={i}>{i}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1"><Label>Country</Label>
                 <Select value={form.country} onValueChange={(v) => setForm({ ...form, country: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{COUNTRIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.countries.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
             <div className="space-y-1"><Label>Region</Label>
               <Select value={form.region} onValueChange={(v) => setForm({ ...form, region: v })}>
                 <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                <SelectContent>{REGIONS.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent>
+                <SelectContent>{lookups.regions.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent>
               </Select>
             </div>
+            {editing && (
+              <div className="space-y-1"><Label>Status</Label>
+                <Select value={String(form.active)} onValueChange={(v) => setForm({ ...form, active: +v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">Active</SelectItem>
+                    <SelectItem value="0">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>

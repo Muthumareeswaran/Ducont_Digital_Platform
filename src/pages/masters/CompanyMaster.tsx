@@ -19,11 +19,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { companiesApi, type Company } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
-
-const REGIONS = ["IND", "UAE", "SGP", "USA"];
-const CURRENCIES = ["USD", "AED", "INR", "SGD", "EUR", "GBP"];
-const COUNTRIES = ["UAE", "USA", "India", "Singapore", "UK"];
-const LOBS = ["Consulting", "Products", "Service", "FSM"];
+import { useLookups } from "@/hooks/useLookups";
 
 type FormData = {
   code: string;
@@ -43,7 +39,8 @@ const emptyForm: FormData = {
 
 export default function CompanyMaster() {
   const qc = useQueryClient();
-  const { activeRegionId, getPermissions } = useApp();
+  const { activeRegionId, getPermissions, currentUser } = useApp();
+  const lookups = useLookups();
   const perm = getPermissions("/dashboard/masters/company");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
@@ -52,8 +49,8 @@ export default function CompanyMaster() {
   const [form, setForm] = useState<FormData>(emptyForm);
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["companies", search, activeRegionId],
-    queryFn: () => companiesApi.list(search, activeRegionId ?? ''),
+    queryKey: ["companies", search, activeRegionId, currentUser?.id],
+    queryFn: () => companiesApi.list(search, activeRegionId ?? '', currentUser?.id ?? 0),
   });
 
   const createMutation = useMutation({
@@ -115,9 +112,6 @@ export default function CompanyMaster() {
               XLSX.utils.book_append_sheet(wb, ws, "Companies");
               XLSX.writeFile(wb, "companies_export.xlsx");
             }}><Download className="w-4 h-4 mr-2" />Export</Button>
-          )}
-          {perm.can_create && (
-            <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
           )}
           {perm.can_create && (
             <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Company</Button>
@@ -218,14 +212,14 @@ export default function CompanyMaster() {
                 <Label>Line of Business</Label>
                 <Select value={form.lob} onValueChange={(v) => setForm({ ...form, lob: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{LOBS.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.lobs.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1">
                 <Label>Business Region</Label>
                 <Select value={form.region} onValueChange={(v) => setForm({ ...form, region: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{REGIONS.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.regions.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
@@ -233,7 +227,7 @@ export default function CompanyMaster() {
               <Label>Country</Label>
               <Select value={form.country} onValueChange={(v) => setForm({ ...form, country: v })}>
                 <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                <SelectContent>{COUNTRIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                <SelectContent>{lookups.countries.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -241,17 +235,29 @@ export default function CompanyMaster() {
                 <Label>Transaction Currency</Label>
                 <Select value={form.transaction_currency} onValueChange={(v) => setForm({ ...form, transaction_currency: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.currencies.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1">
                 <Label>Reporting Currency</Label>
                 <Select value={form.reporting_currency} onValueChange={(v) => setForm({ ...form, reporting_currency: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.currencies.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
+            {editing && (
+              <div className="space-y-1">
+                <Label>Status</Label>
+                <Select value={String(form.active)} onValueChange={(v) => setForm({ ...form, active: +v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">Active</SelectItem>
+                    <SelectItem value="0">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>

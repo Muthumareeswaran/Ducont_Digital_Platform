@@ -32,6 +32,18 @@ const ROLE_BADGE: Record<string, string> = {
   management: "bg-orange-100 text-orange-800",
 };
 
+// Static RBAC summary — sourced from DucontDigitalPlatform_RBAC_Requirements.md
+// and fix_rbac_permissions.sql. Not read from DB to avoid data-quality issues.
+const RBAC_SUMMARY = [
+  { role_name: "admin",      designation_name: "Admin Manager",     total_screens: 7, screens_create: 7, screens_read: 7, screens_update: 7, screens_delete: 7 },
+  { role_name: "admin",      designation_name: "Admin Executive",   total_screens: 7, screens_create: 7, screens_read: 7, screens_update: 0, screens_delete: 0 },
+  { role_name: "finance",    designation_name: "Finance Executive",  total_screens: 5, screens_create: 4, screens_read: 5, screens_update: 0, screens_delete: 0 },
+  { role_name: "finance",    designation_name: "Finance Manager",   total_screens: 6, screens_create: 4, screens_read: 6, screens_update: 4, screens_delete: 4 },
+  { role_name: "hr",         designation_name: "HR Executive",      total_screens: 3, screens_create: 3, screens_read: 3, screens_update: 0, screens_delete: 0 },
+  { role_name: "hr",         designation_name: "HR Manager",        total_screens: 4, screens_create: 3, screens_read: 4, screens_update: 3, screens_delete: 3 },
+  { role_name: "management", designation_name: "",                   total_screens: 3, screens_create: 0, screens_read: 3, screens_update: 0, screens_delete: 0 },
+];
+
 // ─── KPI card ────────────────────────────────────────────────────────────────
 function KpiCard({
   title, value, subtitle, icon: Icon, accent, to,
@@ -63,15 +75,13 @@ function KpiCard({
 
 // ─── Admin Dashboard ─────────────────────────────────────────────────────────
 export default function AdminDashboard() {
-  const { activeRegion, activeCompany, activeCompanyId } = useApp();
-  const activeRegionId    = activeRegion?.id  ?? '';
-  const activeCompanyName = activeCompany?.name ?? 'All';
-  const companyId         = activeCompanyId ?? 0;
+  const { activeRegion, currentUser } = useApp();
+  const activeRegionId = activeRegion?.id ?? '';
   const [isDownloading, setIsDownloading] = useState(false);
 
   const { data, isLoading } = useQuery<AdminDashboardData>({
-    queryKey: ["admin-dashboard", activeRegionId, companyId],
-    queryFn: () => adminDashboardApi.get(activeRegionId, companyId),
+    queryKey: ["admin-dashboard", activeRegionId, currentUser?.id],
+    queryFn: () => adminDashboardApi.get(activeRegionId, currentUser?.id ?? 0),
   });
 
   if (isLoading) {
@@ -87,7 +97,7 @@ export default function AdminDashboard() {
 
   if (!data) return null;
 
-  const { kpi, emp_by_company, project_status, onboarding, menu_summary } = data;
+  const { kpi, emp_by_company, project_status, onboarding } = data;
 
   const shortenCompanyName = (name: string): string =>
     name
@@ -142,7 +152,7 @@ export default function AdminDashboard() {
         pdf.setFontSize(8);
         pdf.setFont('helvetica', 'normal');
         pdf.text(
-          `Region: ${activeRegionId || 'All'}  ·  Company: ${activeCompanyName}  ·  ${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`,
+          `Region: ${activeRegionId || 'All'}  ·  ${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`,
           pageWidth - margin, 10, { align: 'right' }
         );
       };
@@ -345,8 +355,8 @@ export default function AdminDashboard() {
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis dataKey="month" tick={{ fontSize: 10 }} tickFormatter={(m) => m.slice(0, 3)} axisLine={false} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+              <XAxis dataKey="month" tick={{ fontSize: 10 }} tickFormatter={(m) => m.slice(0, 3)} axisLine={{ stroke: '#cbd5e1' }} tickLine={{ stroke: '#cbd5e1' }} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 11 }} axisLine={{ stroke: '#cbd5e1' }} tickLine={{ stroke: '#cbd5e1' }} />
               <Tooltip formatter={(v) => [`${v} new joiners`, "Onboarding"]} labelStyle={{ fontWeight: 600 }} />
               <Area type="monotone" dataKey="joiners" stroke={ACCENT.purple} strokeWidth={2.5} fill="url(#onboardGrad)" name="New Joiners" />
             </AreaChart>
@@ -375,7 +385,7 @@ export default function AdminDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {menu_summary.map((row, i) => {
+                {RBAC_SUMMARY.map((row, i) => {
                   const screens = Number(row.total_screens);
                   return (
                     <tr key={i} className="border-b last:border-0 hover:bg-muted/20 transition-colors">

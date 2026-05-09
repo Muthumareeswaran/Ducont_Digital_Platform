@@ -2,7 +2,7 @@
 $db = getDB();
 
 // GET ?module=menus                         → list all menus (admin only)
-// GET ?module=menus&action=user_menus       → menus for a role+designation
+// GET ?module=menus&action=user_menus       → menus for a role+designation+company
 // GET ?module=menus&action=access_matrix    → full access matrix (admin only)
 // POST ?module=menus&action=set_access      → upsert permission row
 // POST ?module=menus&action=create          → add a new menu item
@@ -12,9 +12,10 @@ $db = getDB();
 if ($method === 'GET') {
 
     if ($action === 'user_menus') {
-        // Returns permissions keyed by route_path for a given role+designation
+        // Returns permissions keyed by route_path for a given role+designation+company
         $role        = $db->real_escape_string($_GET['role']        ?? '');
         $designation = $db->real_escape_string($_GET['designation'] ?? '');
+        $companyId   = (int)($_GET['company_id'] ?? 0);
 
         if (!$role) error("role parameter required", 400);
 
@@ -22,34 +23,41 @@ if ($method === 'GET') {
             ? "rma.designation = ''"
             : "(rma.designation = '$designation' OR rma.designation = '')";
 
+        // Company-specific rows take precedence over company_id=0 (global) rows
         $sql = "SELECT m.route_path, m.menu_name, m.icon_name, m.group_label,
                        m.display_order, m.id AS menu_id,
                        rma.can_create, rma.can_read, rma.can_update, rma.can_delete
                 FROM role_menu_access rma
                 JOIN menus m ON m.id = rma.menu_id
-                WHERE rma.role = '$role' AND $dClause AND rma.can_read = 1 AND m.active = 1
-                ORDER BY m.display_order ASC";
+                WHERE rma.role = '$role' AND $dClause
+                  AND (rma.company_id = $companyId OR rma.company_id = 0)
+                  AND rma.can_read = 1 AND m.active = 1
+                ORDER BY m.display_order ASC,
+                         (rma.company_id = $companyId) DESC";
 
         $res  = $db->query($sql);
         $perms = [];
         while ($row = $res->fetch_assoc()) {
-            $perms[$row['route_path']] = [
-                'menu_id'       => (int)$row['menu_id'],
-                'menu_name'     => $row['menu_name'],
-                'icon_name'     => $row['icon_name'],
-                'group_label'   => $row['group_label'],
-                'display_order' => (int)$row['display_order'],
-                'can_create'    => (bool)$row['can_create'],
-                'can_read'      => (bool)$row['can_read'],
-                'can_update'    => (bool)$row['can_update'],
-                'can_delete'    => (bool)$row['can_delete'],
-            ];
+            // company-specific row wins — don't overwrite if already set
+            if (!isset($perms[$row['route_path']])) {
+                $perms[$row['route_path']] = [
+                    'menu_id'       => (int)$row['menu_id'],
+                    'menu_name'     => $row['menu_name'],
+                    'icon_name'     => $row['icon_name'],
+                    'group_label'   => $row['group_label'],
+                    'display_order' => (int)$row['display_order'],
+                    'can_create'    => (bool)$row['can_create'],
+                    'can_read'      => (bool)$row['can_read'],
+                    'can_update'    => (bool)$row['can_update'],
+                    'can_delete'    => (bool)$row['can_delete'],
+                ];
+            }
         }
         success($perms);
     }
 
     if ($action === 'access_matrix') {
-        // Returns the full access matrix: menus × roles/designations
+        // Returns the full access matrix: menus × roles/designations/companies
         $menus = [];
         $mRes  = $db->query("SELECT * FROM menus WHERE active = 1 ORDER BY display_order ASC");
         while ($row = $mRes->fetch_assoc()) {
@@ -61,7 +69,7 @@ if ($method === 'GET') {
             "SELECT rma.*, m.route_path FROM role_menu_access rma JOIN menus m ON m.id = rma.menu_id"
         );
         while ($row = $aRes->fetch_assoc()) {
-            $key            = $row['role'] . '|' . $row['designation'];
+            $key            = $row['role'] . '|' . $row['designation'] . '|' . $row['company_id'];
             $access[$key][] = $row;
         }
 
@@ -80,10 +88,11 @@ if ($method === 'GET') {
 if ($method === 'POST') {
 
     if ($action === 'set_access') {
-        // Upsert a single permission row
+        // Upsert a single permission row scoped to company
         $b           = getBody();
         $role        = strtolower(trim($b['role']        ?? ''));
         $designation = trim($b['designation'] ?? '');
+        $companyId   = (int)($b['company_id'] ?? 0);
         $menuId      = (int)($b['menu_id']    ?? 0);
         $canCreate   = (int)(bool)($b['can_create'] ?? false);
         $canRead     = (int)(bool)($b['can_read']   ?? true);
@@ -96,14 +105,17 @@ if ($method === 'POST') {
         $d = $db->real_escape_string($designation);
 
         if ($canRead === 0 && $canCreate === 0 && $canUpdate === 0 && $canDelete === 0) {
-            // Remove access entirely
             $db->query(
-                "DELETE FROM role_menu_access WHERE role='$r' AND designation='$d' AND menu_id=$menuId"
+                "DELETE FROM role_menu_access
+                 WHERE role='$r' AND designation='$d' AND company_id=$companyId AND menu_id=$menuId"
             );
         } else {
-            $db->query("INSERT INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete)
-                VALUES ('$r','$d',$menuId,$canCreate,$canRead,$canUpdate,$canDelete)
-                ON DUPLICATE KEY UPDATE can_create=$canCreate, can_read=$canRead, can_update=$canUpdate, can_delete=$canDelete");
+            $db->query("INSERT INTO role_menu_access
+                (role, designation, company_id, menu_id, can_create, can_read, can_update, can_delete)
+                VALUES ('$r','$d',$companyId,$menuId,$canCreate,$canRead,$canUpdate,$canDelete)
+                ON DUPLICATE KEY UPDATE
+                  can_create=$canCreate, can_read=$canRead,
+                  can_update=$canUpdate, can_delete=$canDelete");
         }
 
         success(['updated' => 1]);

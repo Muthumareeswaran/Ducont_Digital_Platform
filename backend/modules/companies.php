@@ -22,11 +22,13 @@ if ($method === 'GET') {
     $search = $_GET['search'] ?? '';
     $scope  = $db->real_escape_string($_GET['scope_region'] ?? 'all');
     if (!$scope) $scope = 'all';
+    $uid    = (int)($_GET['user_id'] ?? 0);
     $sql = "SELECT * FROM companies WHERE ('all' = '$scope' OR region = '$scope')";
     if ($search) {
         $s = $db->real_escape_string($search);
         $sql .= " AND (name LIKE '%$s%' OR code LIKE '%$s%' OR region LIKE '%$s%')";
     }
+    if ($uid) $sql .= " AND id IN (SELECT company_id FROM user_companies WHERE user_id = $uid)";
     $sql .= " ORDER BY region, code";
     $result = $db->query($sql);
     $rows = [];

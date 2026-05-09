@@ -20,7 +20,7 @@ const stats = [
 ];
 
 const Login = () => {
-  const { setIsLoggedIn, setCurrentUser, isLoggedIn, activeCompanyId, activeRegionId } = useApp();
+  const { setIsLoggedIn, setCurrentUser, isLoggedIn, activeRegionId } = useApp();
   const navigate = useNavigate();
 
   const [username, setUsername] = useState("");
@@ -31,7 +31,7 @@ const Login = () => {
 
   // Already authenticated — skip the login form entirely
   if (isLoggedIn) {
-    return (!activeCompanyId || !activeRegionId)
+    return !activeRegionId
       ? <Navigate to="/select-context" replace />
       : <Navigate to="/dashboard" replace />;
   }

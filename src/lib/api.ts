@@ -1,30 +1,21 @@
 const BASE = '/api';
 
 // ─── Work-context headers ─────────────────────────────────────────────────────
-// Initialised from localStorage at module load so the very first API call
-// (before React mounts) already carries the right X-Company / X-Region headers.
 function _headersFromStorage(): Record<string, string> {
   try {
     const raw = localStorage.getItem('ddp_session');
     if (!raw) return {};
-    const { user, activeCompanyId, activeRegionId } = JSON.parse(raw);
-    const company = (user?.availableCompanies ?? []).find((c: { id: number }) => c.id === activeCompanyId);
-    if (company?.code && activeRegionId) {
-      return { 'X-Company': company.code, 'X-Region': activeRegionId };
-    }
+    const { activeRegionId } = JSON.parse(raw);
+    if (activeRegionId) return { 'X-Region': activeRegionId };
   } catch {}
   return {};
 }
 
 let _contextHeaders: Record<string, string> = _headersFromStorage();
 
-/** Called by AppContext whenever the active company / region changes. */
-export function setApiContext(companyCode: string, regionId: string) {
-  if (companyCode && regionId) {
-    _contextHeaders = { 'X-Company': companyCode, 'X-Region': regionId };
-  } else {
-    _contextHeaders = {};
-  }
+/** Called by AppContext whenever the active region changes. */
+export function setApiContext(regionId: string) {
+  _contextHeaders = regionId ? { 'X-Region': regionId } : {};
 }
 
 // ─── RBAC ─────────────────────────────────────────────────────
@@ -79,11 +70,10 @@ export interface AuthUser {
   allRoles?: RoleEntry[];
   permissions?: Record<string, RoutePermission>;
   defaultRoute?: string;
-  // Req 2: Multi-company / multi-region context
+  // Req 2: Multi-region context
   requiresContextSelection?: boolean;
   availableCompanies?: CompanyOption[];
   availableRegions?: RegionOption[];
-  activeCompanyId?: number | null;
   activeRegionId?: string | null;
 }
 
@@ -95,7 +85,6 @@ export interface SwitchRoleResult {
 }
 
 export interface SelectContextResult {
-  activeCompanyId: number;
   activeRegionId: string;
 }
 
@@ -107,15 +96,15 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({ userId, role, designation }),
     }),
-  selectContext: (userId: number, companyId: number, regionId: string) =>
+  selectContext: (userId: number, regionId: string) =>
     request<SelectContextResult>('auth', { action: 'select_context' }, {
       method: 'POST',
-      body: JSON.stringify({ userId, companyId, regionId }),
+      body: JSON.stringify({ userId, regionId }),
     }),
-  switchContext: (userId: number, companyId: number, regionId: string) =>
+  switchContext: (userId: number, regionId: string) =>
     request<SelectContextResult>('auth', { action: 'switch_context' }, {
       method: 'POST',
-      body: JSON.stringify({ userId, companyId, regionId }),
+      body: JSON.stringify({ userId, regionId }),
     }),
 };
 
@@ -160,7 +149,7 @@ export interface Company {
 }
 
 export const companiesApi = {
-  list: (search = '', region = '') => get<Company[]>('companies', { ...(search ? { search } : {}), ...(region ? { region } : {}) }),
+  list: (search = '', region = '', userId = 0) => get<Company[]>('companies', { ...(search ? { search } : {}), ...(region ? { scope_region: region } : {}), ...(userId ? { user_id: userId } : {}) }),
   create: (data: Omit<Company, 'id'>) => post<{ id: number }>('companies', data),
   update: (id: number, data: Partial<Company>) => put<{ updated: number }>('companies', id, data),
   remove: (id: number) => del<{ deleted: number }>('companies', id),
@@ -173,6 +162,8 @@ export interface Customer {
   id: number;
   code: string;
   name: string;
+  company_id: number | null;
+  company_name?: string;
   industry: string;
   country: string;
   region: string;
@@ -180,7 +171,7 @@ export interface Customer {
 }
 
 export const customersApi = {
-  list: (search = '', region = '') => get<Customer[]>('customers', { ...(search ? { search } : {}), ...(region ? { region } : {}) }),
+  list: (search = '', region = '') => get<Customer[]>('customers', { ...(search ? { search } : {}), ...(region ? { scope_region: region } : {}) }),
   create: (data: Omit<Customer, 'id'>) => post<{ id: number }>('customers', data),
   update: (id: number, data: Partial<Customer>) => put<{ updated: number }>('customers', id, data),
   remove: (id: number) => del<{ deleted: number }>('customers', id),
@@ -205,8 +196,8 @@ export interface Employee {
 }
 
 export const employeesApi = {
-  list: (search = '', company_id?: number, region = '') =>
-    get<Employee[]>('employees', { ...(search ? { search } : {}), ...(company_id ? { company_id } : {}), ...(region ? { region } : {}) }),
+  list: (search = '', region = '', userId = 0) =>
+    get<Employee[]>('employees', { ...(search ? { search } : {}), ...(region ? { region } : {}), ...(userId ? { user_id: userId } : {}) }),
   create: (data: Omit<Employee, 'id' | 'company_name'>) => post<{ id: number }>('employees', data),
   update: (id: number, data: Partial<Employee>) => put<{ updated: number }>('employees', id, data),
   remove: (id: number) => del<{ deleted: number }>('employees', id),
@@ -257,7 +248,7 @@ export interface Contract {
 }
 
 export const contractsApi = {
-  list: (search = '', region = '', company_id = 0) => get<Contract[]>('contracts', { ...(search ? { search } : {}), ...(region ? { region } : {}), ...(company_id ? { company_id } : {}) }),
+  list: (search = '', region = '', userId = 0) => get<Contract[]>('contracts', { ...(search ? { search } : {}), ...(region ? { region } : {}), ...(userId ? { user_id: userId } : {}) }),
   create: (data: Omit<Contract, 'id' | 'company_name' | 'customer_name'>) => post<{ id: number }>('contracts', data),
   update: (id: number, data: Partial<Contract>) => put<{ updated: number }>('contracts', id, data),
   remove: (id: number) => del<{ deleted: number }>('contracts', id),
@@ -295,7 +286,7 @@ export interface Invoice {
 }
 
 export const invoicesApi = {
-  list: (search = '', region = '', company_id = 0) => get<Invoice[]>('invoices', { ...(search ? { search } : {}), ...(region ? { region } : {}), ...(company_id ? { company_id } : {}) }),
+  list: (search = '', region = '', userId = 0) => get<Invoice[]>('invoices', { ...(search ? { search } : {}), ...(region ? { region } : {}), ...(userId ? { user_id: userId } : {}) }),
   get: (id: number) => get<Invoice>('invoices', { id }),
   create: (data: Omit<Invoice, 'id' | 'invoice_no' | 'company_name' | 'customer_name'>) =>
     post<{ id: number; invoice_no: string }>('invoices', data),
@@ -324,7 +315,7 @@ export interface Project {
 }
 
 export const projectsApi = {
-  list: (search = '', region = '', company_id = 0) => get<Project[]>('projects', { ...(search ? { search } : {}), ...(region ? { region } : {}), ...(company_id ? { company_id } : {}) }),
+  list: (search = '', region = '', userId = 0) => get<Project[]>('projects', { ...(search ? { search } : {}), ...(region ? { region } : {}), ...(userId ? { user_id: userId } : {}) }),
   create: (data: Omit<Project, 'id' | 'company_name' | 'customer_name'>) => post<{ id: number }>('projects', data),
   update: (id: number, data: Partial<Project>) => put<{ updated: number }>('projects', id, data),
   remove: (id: number) => del<{ deleted: number }>('projects', id),
@@ -386,13 +377,26 @@ export interface BusinessSummaryRow {
   net_margin: number;
 }
 
+export interface PnLLineItem {
+  code: string;
+  type: 'income' | 'expense';
+  lob: string | null;
+  yr: number;
+  mon: number;
+  amount: number;
+}
+
 export const financialApi = {
-  list: (params: { company_id?: number; fy_year?: number; lob?: string } = {}) =>
+  list: (params: { fy_year?: number; lob?: string; user_id?: number } = {}) =>
     get<FinancialRow[]>('financial', params as Record<string, number | string>),
-  pnl: (params: { company_id?: number; fy_year?: number; lob?: string; region?: string } = {}) =>
+  pnl: (params: { fy_year?: number; lob?: string; region?: string; user_id?: number } = {}) =>
     get<FinancialRow[]>('financial', { view: 'pnl', ...(params as Record<string, number | string>) }),
-  summary: (fy_year?: number, region?: string) =>
-    get<BusinessSummaryRow[]>('financial', { view: 'summary', ...(fy_year ? { fy_year } : {}), ...(region ? { region } : {}) }),
+  pnlLive: (params: { fy_year?: number; region?: string; user_id?: number } = {}) =>
+    get<FinancialRow[]>('financial', { view: 'pnl_live', ...(params as Record<string, number | string>) }),
+  pnlLines: (params: { fy_year?: number; region?: string; user_id?: number } = {}) =>
+    get<PnLLineItem[]>('financial', { view: 'pnl_lines', ...(params as Record<string, number | string>) }),
+  summary: (fy_year?: number, region?: string, userId?: number) =>
+    get<BusinessSummaryRow[]>('financial', { view: 'summary', ...(fy_year ? { fy_year } : {}), ...(region ? { region } : {}), ...(userId ? { user_id: userId } : {}) }),
   create: (data: Omit<FinancialRow, 'id' | 'company_name' | 'company_code' | 'region'>) =>
     post<{ id: number }>('financial', data),
   update: (id: number, data: Partial<FinancialRow>) => put<{ updated: number }>('financial', id, data),
@@ -436,8 +440,8 @@ export interface DashboardData {
 }
 
 export const dashboardApi = {
-  get: (fy_year = 2025, region = '', company_id = 0) =>
-    get<DashboardData>('dashboard', { fy_year, ...(region ? { region } : {}), ...(company_id ? { company_id } : {}) }),
+  get: (fy_year = 2025, region = '', userId = 0) =>
+    get<DashboardData>('dashboard', { fy_year, ...(region ? { region } : {}), ...(userId ? { user_id: userId } : {}) }),
 };
 
 // ─── Expenses (RBAC.md §2.3) ─────────────────────────────────
@@ -459,8 +463,8 @@ export interface Expense {
 }
 
 export const expensesApi = {
-  list: (search = '', status = '', region = '', company_id = 0) =>
-    get<Expense[]>('expenses', { ...(search ? { search } : {}), ...(status ? { status } : {}), ...(region ? { region } : {}), ...(company_id ? { company_id } : {}) }),
+  list: (search = '', status = '', region = '', userId = 0) =>
+    get<Expense[]>('expenses', { ...(search ? { search } : {}), ...(status ? { status } : {}), ...(region ? { region } : {}), ...(userId ? { user_id: userId } : {}) }),
   create: (data: Omit<Expense, 'id' | 'exp_id' | 'company_name' | 'expense_code' | 'code_description' | 'category' | 'customer_name'>) =>
     post<{ id: number; exp_id: string }>('expenses', data),
   update: (id: number, data: Partial<Expense>) => put<{ updated: number }>('expenses', id, data),
@@ -494,7 +498,88 @@ export interface AdminDashboardData {
 }
 
 export const adminDashboardApi = {
-  get: (region = '', company_id = 0) => get<AdminDashboardData>('dashboard', { action: 'admin', ...(region ? { region } : {}), ...(company_id ? { company_id } : {}) }),
+  get: (region = '', userId = 0) => get<AdminDashboardData>('dashboard', { action: 'admin', ...(region ? { region } : {}), ...(userId ? { user_id: userId } : {}) }),
+};
+
+// ─── Management Dashboard ─────────────────────────────────────
+export interface MgmtFinancialKPIs {
+  ytd_revenue: number;
+  ytd_expenses: number;
+  net_profit: number;
+  margin_percent: number;
+  cash_collected: number;
+  outstanding_invoices: number;
+  revenue_mom_change: number;
+}
+export interface MgmtOperationsKPIs {
+  total_employees: number;
+  new_this_month: number;
+  active_projects: number;
+  planning_projects: number;
+  active_customers: number;
+  revenue_per_employee: number;
+}
+export interface MgmtExpenseKPIs {
+  manpower_cost: number;
+  cloud_cost: number;
+  total_expenses: number;
+  manpower_pct_revenue: number;
+  cloud_pct_revenue: number;
+}
+export interface MgmtTrendPoint {
+  month: string;
+  revenue: number;
+  expenses: number;
+  net: number;
+}
+export interface MgmtCompanyPL {
+  company_name: string;
+  region: string;
+  revenue: number;
+  net_margin: number;
+  margin_percent: number;
+}
+export interface MgmtRegionLOB {
+  data: Record<string, Record<string, { revenue: number; net_margin: number }>>;
+  regions: string[];
+}
+export interface MgmtExpenseSlice {
+  name: string;
+  value: number;
+  percent: number;
+}
+export interface MgmtInvoiceHealth {
+  paid: { count: number; amount: number };
+  sent: { count: number; amount: number };
+  overdue: { count: number; amount: number };
+  collection_rate: number;
+  total_invoiced: number;
+}
+export interface MgmtEmployeeDist {
+  region: string;
+  employee_count: number;
+  new_this_month: number;
+}
+export interface MgmtTopCustomers {
+  customers: { customer_name: string; region: string; ytd_revenue: number; invoice_count: number }[];
+  top5_concentration: number;
+}
+
+function mgmtGet<T>(action: string, region: string) {
+  return get<T>('management_dashboard', { action, ...(region ? { region } : {}) });
+}
+
+export const managementDashboardApi = {
+  financialKpis:     (region = '') => mgmtGet<MgmtFinancialKPIs>('financial_kpis', region),
+  operationsKpis:    (region = '') => mgmtGet<MgmtOperationsKPIs>('operations_kpis', region),
+  expenseKpis:       (region = '') => mgmtGet<MgmtExpenseKPIs>('expense_kpis', region),
+  revenueTrend:      (region = '') => mgmtGet<MgmtTrendPoint[]>('revenue_expense_trend', region),
+  companyPL:         (region = '') => mgmtGet<MgmtCompanyPL[]>('company_pl', region),
+  regionLOB:         (region = '') => mgmtGet<MgmtRegionLOB>('region_lob_summary', region),
+  expenseBreakdown:  (region = '') => mgmtGet<MgmtExpenseSlice[]>('expense_breakdown', region),
+  invoiceHealth:     (region = '') => mgmtGet<MgmtInvoiceHealth>('invoice_health', region),
+  employeeDist:      (region = '') => mgmtGet<MgmtEmployeeDist[]>('employee_distribution', region),
+  topCustomers:      (region = '') => mgmtGet<MgmtTopCustomers>('top_customers', region),
 };
 
 // ─── Upload ───────────────────────────────────────────────────
@@ -549,6 +634,7 @@ export interface AccessMatrixEntry {
   id: number;
   role: string;
   designation: string;
+  company_id: number;
   menu_id: number;
   route_path: string;
   can_create: number;
@@ -562,13 +648,30 @@ export interface AccessMatrix {
   access: Record<string, AccessMatrixEntry[]>;
 }
 
+// ─── Lookup (DB-driven dropdowns) ────────────────────────────
+export interface LookupData {
+  regions: string[];
+  currencies: string[];
+  countries: string[];
+  lobs: string[];
+  departments: string[];
+  designations: string[];
+  roles: string[];
+  industries: string[];
+  role_designations: Record<string, string[]>;
+}
+
+export const lookupApi = {
+  get: () => get<LookupData>('lookup', {}),
+};
+
 export const menuApi = {
   list: () => get<MenuItem[]>('menus'),
   matrix: () => get<AccessMatrix>('menus', { action: 'access_matrix' }),
-  userMenus: (role: string, designation: string) =>
-    get<Record<string, RoutePermission>>('menus', { action: 'user_menus', role, designation }),
+  userMenus: (role: string, designation: string, companyId = 0) =>
+    get<Record<string, RoutePermission>>('menus', { action: 'user_menus', role, designation, company_id: companyId }),
   setAccess: (data: {
-    role: string; designation: string; menu_id: number;
+    role: string; designation: string; company_id: number; menu_id: number;
     can_create: boolean; can_read: boolean; can_update: boolean; can_delete: boolean;
   }) => request<{ updated: number }>('menus', { action: 'set_access' }, {
     method: 'POST',

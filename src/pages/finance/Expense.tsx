@@ -12,7 +12,8 @@ import { Label } from "@/components/ui/label";
 import { expensesApi, companiesApi, customersApi, revCodesApi, type Expense } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useApp } from "@/contexts/AppContext";
-import { exportToExcel, downloadTemplate, parseExcelFile } from "@/lib/exportUtils";
+import { exportToExcel, downloadTemplateWithDropdowns, parseExcelFile } from "@/lib/exportUtils";
+import { useLookups } from "@/hooks/useLookups";
 
 const fmt = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
@@ -22,15 +23,6 @@ const statusColor = (s: string) =>
 
 const STATUSES = ["Pending", "Approved", "Paid"];
 
-const IMPORT_COLUMNS = [
-  { key: "Company",      label: "Company" },
-  { key: "Expense Code", label: "Expense Code" },
-  { key: "Customer",     label: "Customer (optional)" },
-  { key: "Amount",       label: "Amount" },
-  { key: "Expense Date", label: "Expense Date (YYYY-MM-DD)" },
-  { key: "Region",       label: "Region" },
-  { key: "Status",       label: "Status (Pending/Approved/Paid)" },
-];
 
 type FormState = {
   company_id: number;
@@ -55,7 +47,7 @@ const emptyForm = (): FormState => ({
 export default function Expense() {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { activeRegionId, activeCompanyId } = useApp();
+  const { activeRegionId, currentUser } = useApp();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [search, setSearch]             = useState("");
@@ -66,16 +58,16 @@ export default function Expense() {
   const [importOpen, setImportOpen]     = useState(false);
   const [importing, setImporting]       = useState(false);
 
+  const lookups   = useLookups();
   const region    = activeRegionId ?? '';
-  const companyId = activeCompanyId ?? 0;
   const apiStatus = statusFilter === "all" ? "" : statusFilter;
 
   const { data: expenses = [], isLoading } = useQuery({
-    queryKey: ["expenses", search, apiStatus, region, companyId],
-    queryFn: () => expensesApi.list(search, apiStatus, region, companyId),
+    queryKey: ["expenses", search, apiStatus, region, currentUser?.id],
+    queryFn: () => expensesApi.list(search, apiStatus, region, currentUser?.id ?? 0),
   });
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies", region],  queryFn: () => companiesApi.list('', region) });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", region, currentUser?.id],  queryFn: () => companiesApi.list('', region, currentUser?.id ?? 0) });
   const { data: customers = [] } = useQuery({ queryKey: ["customers", region],  queryFn: () => customersApi.list('', region) });
   const { data: revCodes  = [] } = useQuery({ queryKey: ["rev_codes", "expense"], queryFn: () => revCodesApi.list("", "expense") });
 
@@ -118,6 +110,17 @@ export default function Expense() {
     else createMut.mutate(form);
   }
 
+  // ── Template download ─────────────────────────────────────────
+  const handleDownloadTemplate = () => downloadTemplateWithDropdowns("expense_template.xlsx", "Expense", [
+    { key: "Company",      dropdown: companies.map(c => c.name) },
+    { key: "Expense Code", dropdown: revCodes.map(r => `${r.code} — ${r.description}`) },
+    { key: "Customer",     label: "Customer (optional)", dropdown: customers.map(c => c.name) },
+    { key: "Amount",       label: "Amount (number)" },
+    { key: "Expense Date", label: "Expense Date (YYYY-MM-DD)" },
+    { key: "Region",       dropdown: lookups?.regions ?? [] },
+    { key: "Status",       dropdown: STATUSES },
+  ]);
+
   // ── Export ────────────────────────────────────────────────────
   const handleExport = () => {
     const rows = expenses.map(e => ({
@@ -148,7 +151,8 @@ export default function Expense() {
 
       for (const row of rows) {
         const companyVal = String(row["Company"] ?? "").trim();
-        const codeVal    = String(row["Expense Code"] ?? "").trim();
+        // Dropdown value may be "EXP-001 — Description"; extract code before " — "
+        const codeVal    = String(row["Expense Code"] ?? "").trim().split(" — ")[0].trim();
 
         const co = companies.find(c => c.name.toLowerCase() === companyVal.toLowerCase());
         const rc = revCodes.find(r => r.code.toLowerCase() === codeVal.toLowerCase());
@@ -299,7 +303,7 @@ export default function Expense() {
               <p className="text-xs text-muted-foreground">
                 Company must match exactly. Expense Code must match a code in the master (e.g. EXP-001).
               </p>
-              <Button variant="outline" size="sm" onClick={() => downloadTemplate("expense_template.xlsx", IMPORT_COLUMNS)}>
+              <Button variant="outline" size="sm" onClick={handleDownloadTemplate}>
                 <FileSpreadsheet className="w-4 h-4 mr-2" />Download Template
               </Button>
             </div>

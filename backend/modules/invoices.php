@@ -36,6 +36,7 @@ if ($method === 'GET') {
 
     $search = $_GET['search'] ?? '';
     $region = $_GET['region'] ?? '';
+    $uid    = (int)($_GET['user_id'] ?? 0);
     $sql = "SELECT i.*, c.name AS customer_name, co.name AS company_name
             FROM invoices i
             LEFT JOIN customers c ON i.customer_id = c.id
@@ -49,8 +50,7 @@ if ($method === 'GET') {
         $r = $db->real_escape_string($region);
         $sql .= " AND co.region = '$r'";
     }
-    $cid = (int)($_GET['company_id'] ?? 0);
-    if ($cid) { $sql .= " AND i.company_id = $cid"; }
+    if ($uid) $sql .= " AND i.company_id IN (SELECT company_id FROM user_companies WHERE user_id = $uid)";
     $sql .= " ORDER BY i.invoice_date DESC";
     $result = $db->query($sql);
     $rows = [];
@@ -72,12 +72,9 @@ if ($method === 'POST') {
     $tax         = (float)($b['tax_amount'] ?? 0);
     $status      = $db->real_escape_string($b['status']       ?? 'draft');
 
-    $cp = isset($b['contract_period']) && $b['contract_period'] !== ''
-            ? "'" . $db->real_escape_string($b['contract_period']) . "'" : 'NULL';
-
     $db->query(
-        "INSERT INTO invoices (invoice_no,company_id,customer_id,contract_id,contract_period,lob,invoice_date,due_date,currency,amount,tax_amount,status)
-         VALUES ('$invoice_no',$company_id,$customer_id,$contract_id,$cp,'$lob','$inv_date','$due_date','$currency',$amount,$tax,'$status')"
+        "INSERT INTO invoices (invoice_no,company_id,customer_id,contract_id,lob,invoice_date,due_date,currency,amount,tax_amount,status)
+         VALUES ('$invoice_no',$company_id,$customer_id,$contract_id,'$lob','$inv_date','$due_date','$currency',$amount,$tax,'$status')"
     );
     if ($db->error) error($db->error);
     $invoice_id = $db->insert_id;

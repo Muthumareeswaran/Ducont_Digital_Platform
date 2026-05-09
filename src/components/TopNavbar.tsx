@@ -19,7 +19,7 @@ const TopNavbar = () => {
     allRoles,
     switchRole,
     logout,
-    activeCompany, activeRegion,
+    activeRegion,
     requiresContextSelection,
   } = useApp();
   const navigate  = useNavigate();
@@ -50,10 +50,7 @@ const TopNavbar = () => {
     }
   };
 
-  // Context label: "FSM-ME · ME"
-  const contextLabel = activeCompany && activeRegion
-    ? `${activeCompany.code} · ${activeRegion.id}`
-    : null;
+  const contextLabel = activeRegion ? activeRegion.id : null;
   const needsContext = requiresContextSelection && !contextLabel;
 
   return (

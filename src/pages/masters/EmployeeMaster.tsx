@@ -13,11 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Label } from "@/components/ui/label";
 import { employeesApi, companiesApi, type Employee } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
-
-const DEPARTMENTS = ["Management", "Technology", "Sales", "Finance", "HR", "Marketing", "Operations", "Legal"];
-const CURRENCIES = ["USD", "AED", "INR", "SGD"];
-const DESIGNATIONS = ["Admin Manager", "Admin Executive", "Finance Manager", "Finance Executive", "HR Manager", "HR Executive", "Management"];
-const ROLES = ["admin", "finance", "hr", "management"];
+import { useLookups } from "@/hooks/useLookups";
 
 type FormData = {
   emp_code: string; name: string; email: string; company_id: number; department: string;
@@ -31,7 +27,8 @@ const emptyForm: FormData = {
 
 export default function EmployeeMaster() {
   const qc = useQueryClient();
-  const { getPermissions } = useApp();
+  const { activeRegionId, getPermissions, currentUser } = useApp();
+  const lookups = useLookups();
   const perm = getPermissions("/dashboard/masters/employee");
   const [search, setSearch] = useState("");
   const [filterCompany, setFilterCompany] = useState<number | undefined>(undefined);
@@ -40,12 +37,13 @@ export default function EmployeeMaster() {
   const [editing, setEditing] = useState<Employee | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies"], queryFn: () => companiesApi.list() });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId, currentUser?.id], queryFn: () => companiesApi.list('', activeRegionId ?? '', currentUser?.id ?? 0) });
 
-  const { data = [], isLoading } = useQuery({
-    queryKey: ["employees", search, filterCompany],
-    queryFn: () => employeesApi.list(search, filterCompany),
+  const { data: allEmployees = [], isLoading } = useQuery({
+    queryKey: ["employees", search, activeRegionId, currentUser?.id],
+    queryFn: () => employeesApi.list(search, activeRegionId ?? '', currentUser?.id ?? 0),
   });
+  const data = filterCompany ? allEmployees.filter((e) => Number(e.company_id) === filterCompany) : allEmployees;
 
   const createMutation = useMutation({
     mutationFn: (d: Omit<Employee, "id" | "company_name">) => employeesApi.create(d),
@@ -61,6 +59,8 @@ export default function EmployeeMaster() {
     mutationFn: (id: number) => employeesApi.remove(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["employees"] }),
   });
+
+  useEffect(() => { setFilterCompany(undefined); }, [activeRegionId]);
 
   useEffect(() => {
     if (!open || editing) return;
@@ -109,10 +109,10 @@ export default function EmployeeMaster() {
       </div>
 
       <div className="grid grid-cols-4 gap-4">
-        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total Employees</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.length}</p></CardContent></Card>
-        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Active</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-green-600">{data.filter((e) => e.active).length}</p></CardContent></Card>
-        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Companies</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{new Set(data.map((e) => e.company_id)).size}</p></CardContent></Card>
-        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Departments</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{new Set(data.map((e) => e.department)).size}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total Employees</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{allEmployees.length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Active</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold text-green-600">{allEmployees.filter((e) => e.active).length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Companies</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{new Set(allEmployees.map((e) => e.company_id)).size}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Departments</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{new Set(allEmployees.map((e) => e.department)).size}</p></CardContent></Card>
       </div>
 
       <Card>
@@ -124,7 +124,7 @@ export default function EmployeeMaster() {
               <SelectTrigger className="w-44"><SelectValue placeholder="All Companies" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Companies</SelectItem>
-                {companies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.code}</SelectItem>)}
+                {companies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -202,7 +202,7 @@ export default function EmployeeMaster() {
               <div className="space-y-1"><Label>Department</Label>
                 <Select value={form.department} onValueChange={(v) => setForm({ ...form, department: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{DEPARTMENTS.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.departments.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
@@ -211,13 +211,13 @@ export default function EmployeeMaster() {
               <div className="space-y-1"><Label>Designation</Label>
                 <Select value={form.designation} onValueChange={(v) => setForm({ ...form, designation: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{DESIGNATIONS.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.designations.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1"><Label>Role</Label>
                 <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.roles.map((r) => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
@@ -226,11 +226,22 @@ export default function EmployeeMaster() {
               <div className="space-y-1"><Label>Currency</Label>
                 <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.currencies.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
             <div className="space-y-1"><Label>Monthly Salary</Label><Input type="number" value={form.cost_per_month} onChange={(e) => setForm({ ...form, cost_per_month: +e.target.value })} min={0} /></div>
+            {editing && (
+              <div className="space-y-1"><Label>Status</Label>
+                <Select value={String(form.active)} onValueChange={(v) => setForm({ ...form, active: +v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">Active</SelectItem>
+                    <SelectItem value="0">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>

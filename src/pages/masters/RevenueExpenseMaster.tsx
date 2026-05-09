@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Upload } from "lucide-react";
+import MassUploadModal from "@/components/MassUploadModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -40,10 +41,11 @@ export default function RevenueExpenseMaster() {
   const { toast } = useToast();
   const { activeRegionId } = useApp();
 
-  const [search, setSearch]   = useState("");
-  const [open, setOpen]       = useState(false);
-  const [editing, setEditing] = useState<RevCode | null>(null);
-  const [form, setForm]       = useState<CodeForm>(emptyForm("revenue"));
+  const [search, setSearch]     = useState("");
+  const [open, setOpen]         = useState(false);
+  const [massUpload, setMassUpload] = useState(false);
+  const [editing, setEditing]   = useState<RevCode | null>(null);
+  const [form, setForm]         = useState<CodeForm>(emptyForm("revenue"));
 
   const { data = [], isLoading } = useQuery({
     queryKey: ["rev_codes", search],
@@ -129,9 +131,14 @@ export default function RevenueExpenseMaster() {
 
   return (
     <div className="p-6 space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold">Revenue & Expense Master</h1>
-        <p className="text-muted-foreground text-sm">Manage P&L line item codes for reporting</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Revenue & Expense Master</h1>
+          <p className="text-muted-foreground text-sm">Manage P&L line item codes for reporting</p>
+        </div>
+        <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}>
+          <Upload className="w-4 h-4 mr-2" />Mass Upload
+        </Button>
       </div>
 
       {/* KPIs */}
@@ -282,6 +289,13 @@ export default function RevenueExpenseMaster() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <MassUploadModal
+        module="rev_codes"
+        open={massUpload}
+        onClose={() => setMassUpload(false)}
+        onSuccess={() => qc.invalidateQueries({ queryKey: ["rev_codes"] })}
+      />
     </div>
   );
 }

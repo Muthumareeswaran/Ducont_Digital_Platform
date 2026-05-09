@@ -17,6 +17,7 @@ if ($method === 'GET') {
     $search = $_GET['search'] ?? '';
     $status = $_GET['status'] ?? '';
     $region = $_GET['region'] ?? '';
+    $uid    = (int)($_GET['user_id'] ?? 0);
 
     $sql = "SELECT e.*,
                    co.name  AS company_name,
@@ -42,8 +43,7 @@ if ($method === 'GET') {
         $r = $db->real_escape_string($region);
         $sql .= " AND co.region = '$r'";
     }
-    $cid = (int)($_GET['company_id'] ?? 0);
-    if ($cid) { $sql .= " AND e.company_id = $cid"; }
+    if ($uid) $sql .= " AND e.company_id IN (SELECT company_id FROM user_companies WHERE user_id = $uid)";
     $sql .= " ORDER BY e.exp_date DESC";
 
     $result = $db->query($sql);

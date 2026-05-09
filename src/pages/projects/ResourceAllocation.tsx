@@ -23,15 +23,13 @@ const emptyForm: FormData = {
 
 export default function ResourceAllocation() {
   const qc = useQueryClient();
-  const { activeRegionId, activeCompanyId } = useApp();
+  const { activeRegionId, currentUser } = useApp();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const companyId = activeCompanyId ?? 0;
-
-  const { data: projects = [] } = useQuery({ queryKey: ["projects", activeRegionId, companyId], queryFn: () => projectsApi.list('', activeRegionId ?? '', companyId) });
-  const { data: employees = [] } = useQuery({ queryKey: ["employees", activeRegionId], queryFn: () => employeesApi.list('', undefined, activeRegionId ?? '') });
+  const { data: projects = [] } = useQuery({ queryKey: ["projects", activeRegionId, currentUser?.id], queryFn: () => projectsApi.list('', activeRegionId ?? '', currentUser?.id ?? 0) });
+  const { data: employees = [] } = useQuery({ queryKey: ["employees", activeRegionId, currentUser?.id], queryFn: () => employeesApi.list('', activeRegionId ?? '', currentUser?.id ?? 0) });
   const { data = [], isLoading } = useQuery({
     queryKey: ["allocations"],
     queryFn: () => allocationsApi.list(),

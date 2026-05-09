@@ -11,10 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Label } from "@/components/ui/label";
 import { contractsApi, companiesApi, customersApi, type Contract } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
+import { useLookups } from "@/hooks/useLookups";
 
-const LOBS = ["FSM", "Consulting", "Services", "Products"];
 const STATUSES = ["active", "expired", "draft"];
-const CURRENCIES = ["USD", "AED", "INR", "SGD"];
 
 type FormData = {
   contract_no: string; company_id: number; customer_id: number;
@@ -38,19 +37,18 @@ const statusColor = (s: string) => ({
 
 export default function SalesContracts() {
   const qc = useQueryClient();
-  const { activeRegionId, activeCompanyId } = useApp();
+  const { activeRegionId, currentUser } = useApp();
+  const lookups = useLookups();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Contract | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const companyId = activeCompanyId ?? 0;
-
-  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId ?? '') });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId, currentUser?.id], queryFn: () => companiesApi.list('', activeRegionId ?? '', currentUser?.id ?? 0) });
   const { data: customers = [] } = useQuery({ queryKey: ["customers", activeRegionId], queryFn: () => customersApi.list('', activeRegionId ?? '') });
   const { data = [], isLoading } = useQuery({
-    queryKey: ["contracts", search, activeRegionId, companyId],
-    queryFn: () => contractsApi.list(search, activeRegionId ?? '', companyId),
+    queryKey: ["contracts", search, activeRegionId, currentUser?.id],
+    queryFn: () => contractsApi.list(search, activeRegionId ?? '', currentUser?.id ?? 0),
   });
 
   const createMutation = useMutation({
@@ -157,7 +155,7 @@ export default function SalesContracts() {
               <div className="space-y-1"><Label>LOB</Label>
                 <Select value={form.lob} onValueChange={(v) => setForm({ ...form, lob: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{LOBS.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.lobs.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>
@@ -185,7 +183,7 @@ export default function SalesContracts() {
               <div className="space-y-1"><Label>Currency</Label>
                 <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.currencies.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>

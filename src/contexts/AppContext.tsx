@@ -33,7 +33,6 @@ const LS_KEY = 'ddp_session';
 
 interface StoredSession {
   user: AuthUser;
-  activeCompanyId: number | null;
   activeRegionId: string | null;
 }
 
@@ -46,11 +45,10 @@ function loadSession(): StoredSession | null {
   }
 }
 
-function saveSession(user: AuthUser, companyId: number | null, regionId: string | null) {
+function saveSession(user: AuthUser, regionId: string | null) {
   try {
-    // Strip plain_password before persisting
     const { plain_password: _, ...safeUser } = user as AuthUser & { plain_password?: string };
-    localStorage.setItem(LS_KEY, JSON.stringify({ user: safeUser, activeCompanyId: companyId, activeRegionId: regionId }));
+    localStorage.setItem(LS_KEY, JSON.stringify({ user: safeUser, activeRegionId: regionId }));
   } catch {}
 }
 
@@ -73,13 +71,11 @@ interface AppContextType {
   routePerms: Record<string, RoutePermission>;
   switchRole: (role: string, designation: string) => Promise<void>;
   getPermissions: (route: string) => RoutePermission;
-  activeCompanyId: number | null;
   activeRegionId: string | null;
   availableCompanies: CompanyOption[];
   availableRegions: RegionOption[];
   requiresContextSelection: boolean;
-  switchContext: (companyId: number, regionId: string) => Promise<void>;
-  activeCompany: CompanyOption | null;
+  switchContext: (regionId: string) => Promise<void>;
   activeRegion: RegionOption | null;
   country: Country;
   setCountry: (country: Country) => void;
@@ -91,8 +87,6 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider = ({ children }: { children: ReactNode }) => {
-  // Rehydrate from localStorage synchronously — prevents flash-of-redirect on page refresh.
-  // useState(fn) calls fn ONLY on mount; subsequent renders use the cached value.
   const [sessionInit] = useState<StoredSession | null>(loadSession);
 
   const [currentUser, setCurrentUserState]   = useState<AuthUser | null>(sessionInit?.user ?? null);
@@ -114,7 +108,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [routePerms, setRoutePerms]          = useState<Record<string, RoutePermission>>(
     () => sessionInit?.user?.permissions ?? EMPTY_PERMS
   );
-  const [activeCompanyId, setActiveCompanyId] = useState<number | null>(sessionInit?.activeCompanyId ?? null);
   const [activeRegionId, setActiveRegionId]   = useState<string | null>(sessionInit?.activeRegionId ?? null);
   const [availableCompanies, setAvailableCompanies] = useState<CompanyOption[]>(
     () => sessionInit?.user?.availableCompanies ?? []
@@ -125,10 +118,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [requiresContextSelection, setRequiresCtx] = useState<boolean>(() => {
     const u = sessionInit?.user;
     if (!u) return false;
-    // If we have a stored user but no context yet, flag it
-    if (sessionInit.activeCompanyId === null || sessionInit.activeRegionId === null) {
-      return u.requiresContextSelection ?? false;
-    }
+    if (sessionInit.activeRegionId === null) return u.requiresContextSelection ?? false;
     return false;
   });
   const [country, setCountry]                 = useState<Country>(countries[0]);
@@ -139,15 +129,12 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const role: Role = (["admin","finance","hr","management"].includes(activeRole)
     ? activeRole : "management") as Role;
 
-  const activeCompany = availableCompanies.find((c) => c.id === activeCompanyId) ?? null;
-  const activeRegion  = availableRegions.find((r) => r.id === activeRegionId)    ?? null;
+  const activeRegion = availableRegions.find((r) => r.id === activeRegionId) ?? null;
 
-  // Keep API context headers in sync whenever company/region changes
+  // Keep API context headers in sync whenever region changes
   useEffect(() => {
-    if (activeCompany?.code && activeRegionId) {
-      setApiContext(activeCompany.code, activeRegionId);
-    }
-  }, [activeCompany?.code, activeRegionId]);
+    if (activeRegionId) setApiContext(activeRegionId);
+  }, [activeRegionId]);
 
   const setCurrentUser = (user: AuthUser | null) => {
     setCurrentUserState(user);
@@ -161,12 +148,10 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setAvailableCompanies(user.availableCompanies ?? []);
       setAvailableRegions(user.availableRegions ?? []);
       setRequiresCtx(user.requiresContextSelection ?? false);
-      const cId = user.activeCompanyId ?? null;
       const rId = user.activeRegionId ?? null;
-      setActiveCompanyId(cId);
       setActiveRegionId(rId);
       if (user.company) setSelectedCompany(user.company);
-      saveSession(user, cId, rId);
+      saveSession(user, rId);
     }
   };
 
@@ -183,18 +168,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       permissions: result.permissions,
     };
     setCurrentUserState(updated);
-    saveSession(updated, activeCompanyId, activeRegionId);
-  }, [currentUser, activeCompanyId, activeRegionId]);
+    saveSession(updated, activeRegionId);
+  }, [currentUser, activeRegionId]);
 
-  const switchContext = useCallback(async (companyId: number, regionId: string) => {
+  const switchContext = useCallback(async (regionId: string) => {
     if (!currentUser) return;
-    await authApi.switchContext(currentUser.id, companyId, regionId);
-    setActiveCompanyId(companyId);
+    await authApi.switchContext(currentUser.id, regionId);
     setActiveRegionId(regionId);
     setRequiresCtx(false);
-    const updated: AuthUser = { ...currentUser, activeCompanyId: companyId, activeRegionId: regionId };
+    const updated: AuthUser = { ...currentUser, activeRegionId: regionId };
     setCurrentUserState(updated);
-    saveSession(updated, companyId, regionId);
+    saveSession(updated, regionId);
   }, [currentUser]);
 
   const getPermissions = useCallback((route: string): RoutePermission => {
@@ -203,14 +187,13 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
 
   const logout = () => {
     clearSession();
-    setApiContext('', '');
+    setApiContext('');
     setCurrentUserState(null);
     setIsLoggedIn(false);
     setActiveRole("management");
     setActiveDesig("");
     setAllRoles([]);
     setRoutePerms(EMPTY_PERMS);
-    setActiveCompanyId(null);
     setActiveRegionId(null);
     setAvailableCompanies([]);
     setAvailableRegions([]);
@@ -232,11 +215,11 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       routePerms,
       switchRole,
       getPermissions,
-      activeCompanyId, activeRegionId,
+      activeRegionId,
       availableCompanies, availableRegions,
       requiresContextSelection,
       switchContext,
-      activeCompany, activeRegion,
+      activeRegion,
       country, setCountry,
       formatCurrency,
       selectedCompany, setSelectedCompany,
@@ -253,15 +236,12 @@ export const useApp = () => {
 };
 
 /**
- * Convenience hook that exposes the selected work context in a structured shape.
- * Returns null for company/region until a context has been selected.
+ * Convenience hook that exposes the selected work context.
+ * Returns null for region until a context has been selected.
  */
 export const useWorkContext = () => {
-  const { activeCompany, activeRegion } = useApp();
+  const { activeRegion } = useApp();
   return {
-    company: activeCompany
-      ? { name: activeCompany.name, code: activeCompany.code, currency: activeCompany.currency }
-      : null,
     region: activeRegion
       ? { name: activeRegion.name, code: activeRegion.id }
       : null,

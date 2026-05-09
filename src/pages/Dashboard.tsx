@@ -3,10 +3,11 @@ import { TrendingUp, DollarSign, Users, Briefcase, ArrowUpRight, Globe, Download
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts";
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { dashboardApi, type DashboardData } from "@/lib/api";
 import { useApp, useWorkContext } from "@/contexts/AppContext";
 import AdminDashboard from "@/components/AdminDashboard";
+import ManagementDashboard from "@/components/ManagementDashboard";
 
 const REGIONS = ["APAC", "USA", "IND", "ME"];
 
@@ -53,25 +54,31 @@ function KPICard({ title, value, sub, icon: Icon, color }: { title: string; valu
 
 function buildTrendData(trend: DashboardData["revenue_trend"]) {
   const byMonth: Record<number, Record<string, number>> = {};
+  const allLobs = new Set<string>();
   for (const row of trend) {
+    if (!row.month || +row.month === 0) continue; // skip zero-date artefacts
     if (!byMonth[row.month]) byMonth[row.month] = {};
-    byMonth[row.month][row.lob] = (byMonth[row.month][row.lob] ?? 0) + row.revenue;
+    byMonth[row.month][row.lob] = (byMonth[row.month][row.lob] ?? 0) + Number(row.revenue);
+    allLobs.add(row.lob);
   }
+  const order = [4,5,6,7,8,9,10,11,12,1,2,3];
   return Object.entries(byMonth)
-    .sort(([a], [b]) => {
-      const order = [4,5,6,7,8,9,10,11,12,1,2,3];
-      return order.indexOf(+a) - order.indexOf(+b);
-    })
-    .map(([month, lobs]) => ({ month: MONTH_NAMES[+month] ?? month, ...lobs }));
+    .sort(([a], [b]) => order.indexOf(+a) - order.indexOf(+b))
+    .map(([month, lobs]) => {
+      // Fill 0 for every LOB in every month so lines connect across the full X-axis
+      const filled: Record<string, number | string> = { month: MONTH_NAMES[+month] ?? month };
+      for (const lob of allLobs) filled[lob] = lobs[lob] ?? 0;
+      return filled;
+    });
 }
 
 function buildLobSummary(summary: DashboardData["business_summary"]) {
   const byLob: Record<string, { revenue: number; gross_profit: number; net_margin: number }> = {};
   for (const row of summary) {
     if (!byLob[row.lob]) byLob[row.lob] = { revenue: 0, gross_profit: 0, net_margin: 0 };
-    byLob[row.lob].revenue += row.revenue;
-    byLob[row.lob].gross_profit += row.gross_profit;
-    byLob[row.lob].net_margin += row.net_margin;
+    byLob[row.lob].revenue     += Number(row.revenue);
+    byLob[row.lob].gross_profit += Number(row.gross_profit);
+    byLob[row.lob].net_margin  += Number(row.net_margin);
   }
   return byLob;
 }
@@ -80,21 +87,22 @@ function buildMatrixData(summary: DashboardData["business_summary"]) {
   const matrix: Record<string, Record<string, { rev: number; net: number }>> = {};
   for (const row of summary) {
     if (!matrix[row.lob]) matrix[row.lob] = {};
-    matrix[row.lob][row.region] = { rev: row.revenue, net: row.net_margin };
+    matrix[row.lob][row.region] = { rev: Number(row.revenue), net: Number(row.net_margin) };
   }
   return matrix;
 }
 
 export default function Dashboard() {
-  const { activeCompanyId, activeRegionId, role } = useApp();
-  const { company, region: workRegion } = useWorkContext();
+  const { activeRegionId, role, currentUser } = useApp();
+  const { region: workRegion } = useWorkContext();
 
   if (role === "admin") return <AdminDashboard />;
+  if (role === "management") return <ManagementDashboard />;
   const region = activeRegionId ?? "";
 
   const { data, isLoading } = useQuery({
-    queryKey: ["dashboard", region, activeCompanyId],
-    queryFn: () => dashboardApi.get(2025, region, activeCompanyId ?? 0),
+    queryKey: ["dashboard", region, currentUser?.id],
+    queryFn: () => dashboardApi.get(2025, region, currentUser?.id ?? 0),
   });
 
   // Only show columns for the active region in the matrix; fall back to all when no context
@@ -105,8 +113,8 @@ export default function Dashboard() {
   const lobSummary = data ? buildLobSummary(data.business_summary) : {};
   const matrix = data ? buildMatrixData(data.business_summary) : {};
 
-  const totalRev = kpi?.total_revenue ?? 0;
-  const totalNM  = kpi?.total_nm ?? 0;
+  const totalRev = Number(kpi?.total_revenue ?? 0);
+  const totalNM  = Number(kpi?.total_nm ?? 0);
 
   const ALL_COMPANIES = [
     {
@@ -116,17 +124,28 @@ export default function Dashboard() {
       rev: (lobSummary["FSM"]?.revenue ?? 0),
     },
     {
-      brand: "Ducont", logoInitial: "D", bg: "from-[#1a3a5c] to-[#0d2240]",
-      lobs: ["Consulting", "Services", "Products"], regions: workRegion ? [workRegion.code] : ["ME", "IND", "USA"],
-      rev: (["Consulting","Services","Products"].reduce((s, l) => s + (lobSummary[l]?.revenue ?? 0), 0)),
-      net: (["Consulting","Services","Products"].reduce((s, l) => s + (lobSummary[l]?.net_margin ?? 0), 0)),
+      brand: "Ducont Consulting", logoInitial: "DC", bg: "from-[#1a3a5c] to-[#0d2240]",
+      lobs: ["Consulting"], regions: workRegion ? [workRegion.code] : ["ME", "IND", "USA"],
+      rev: (lobSummary["Consulting"]?.revenue ?? 0),
+      net: (lobSummary["Consulting"]?.net_margin ?? 0),
+    },
+    {
+      brand: "Ducont Services", logoInitial: "DS", bg: "from-[#2d6a2d] to-[#1a3d1a]",
+      lobs: ["Services"], regions: workRegion ? [workRegion.code] : ["ME", "USA"],
+      rev: (lobSummary["Services"]?.revenue ?? 0),
+      net: (lobSummary["Services"]?.net_margin ?? 0),
+    },
+    {
+      brand: "Ducont Products", logoInitial: "DP", bg: "from-[#8b3a0f] to-[#5c2508]",
+      lobs: ["Products"], regions: workRegion ? [workRegion.code] : ["ME", "IND"],
+      rev: (lobSummary["Products"]?.revenue ?? 0),
+      net: (lobSummary["Products"]?.net_margin ?? 0),
     },
   ];
-  // Show only the card whose brand name matches the selected company (or all when no context)
-  const COMPANIES = company
-    ? ALL_COMPANIES.filter(co => company.name.toLowerCase().includes(co.brand.toLowerCase()))
-    : ALL_COMPANIES;
-  const contextLabel = company ? `${company.name}` : "FSM Global + Ducont";
+  const COMPANIES = ALL_COMPANIES.filter(co =>
+    co.lobs.some(lob => lobSummary[lob] !== undefined)
+  );
+  const contextLabel = "FSM Global + Ducont";
 
   if (isLoading) {
     return (
@@ -231,7 +250,7 @@ export default function Dashboard() {
       </div>
 
       {/* Company Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
         {COMPANIES.map((co) => (
           <Card key={co.brand} className="overflow-hidden border-border/60">
             <div className={`bg-gradient-to-r ${co.bg} p-4 text-white`}>
@@ -354,29 +373,79 @@ export default function Dashboard() {
 
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card className="lg:col-span-2 border-border/60">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Revenue Trend by LOB</CardTitle>
-            <CardDescription className="text-xs">Monthly revenue by line of business (USD)</CardDescription>
+        <Card className="lg:col-span-2 border-border/60 shadow-sm">
+          <CardHeader className="pb-3 border-b border-border/40">
+            <div className="flex items-center justify-between">
+              <div>
+                <CardTitle className="text-sm font-semibold">Revenue Trend by LOB</CardTitle>
+                <CardDescription className="text-xs mt-0.5">Monthly revenue by line of business (USD)</CardDescription>
+              </div>
+              <div className="flex gap-1.5">
+                {Object.entries(LOB_COLORS).map(([lob, color]) => (
+                  <span key={lob} className="flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full" style={{ backgroundColor: color + "15", color }}>
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
+                    {lob}
+                  </span>
+                ))}
+              </div>
+            </div>
           </CardHeader>
-          <CardContent>
+          <CardContent className="pt-4 px-2">
             <ResponsiveContainer width="100%" height={260}>
-              <AreaChart data={trendData}>
+              <AreaChart data={trendData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
                 <defs>
                   {Object.entries(LOB_COLORS).map(([lob, color]) => (
                     <linearGradient key={lob} id={`grad-${lob}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor={color} stopOpacity={0.25} />
+                      <stop offset="5%" stopColor={color} stopOpacity={0.18} />
                       <stop offset="95%" stopColor={color} stopOpacity={0} />
                     </linearGradient>
                   ))}
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
-                <XAxis dataKey="month" fontSize={10} axisLine={false} tickLine={false} />
-                <YAxis fontSize={10} axisLine={false} tickLine={false} tickFormatter={(v) => `$${(v / 1000).toFixed(0)}K`} />
-                <Tooltip formatter={(v: number, n: string) => [`$${v.toLocaleString()}`, n]} contentStyle={{ fontSize: 11, borderRadius: 8 }} />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
+                <XAxis
+                  dataKey="month"
+                  fontSize={11}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "#6b7280", fontWeight: 500 }}
+                  dy={6}
+                />
+                <YAxis
+                  fontSize={11}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: "#6b7280" }}
+                  tickFormatter={(v) => v >= 1000 ? `$${(v / 1000).toFixed(0)}K` : `$${v}`}
+                  width={48}
+                />
+                <Tooltip
+                  contentStyle={{
+                    fontSize: 12,
+                    borderRadius: 10,
+                    border: "1px solid #e5e7eb",
+                    boxShadow: "0 4px 16px rgba(0,0,0,0.10)",
+                    padding: "10px 14px",
+                    background: "#fff",
+                  }}
+                  labelStyle={{ fontWeight: 700, marginBottom: 6, color: "#111827", fontSize: 13 }}
+                  formatter={(v: unknown, name: string) => [
+                    `$${Number(v).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`,
+                    name,
+                  ]}
+                  cursor={{ stroke: "#e5e7eb", strokeWidth: 1, strokeDasharray: "4 2" }}
+                />
                 {Object.entries(LOB_COLORS).map(([lob, color]) => (
-                  <Area key={lob} type="monotone" dataKey={lob} stroke={color} fill={`url(#grad-${lob})`} strokeWidth={2} />
+                  <Area
+                    key={lob}
+                    type="monotone"
+                    dataKey={lob}
+                    stroke={color}
+                    strokeWidth={2.5}
+                    fill={`url(#grad-${lob})`}
+                    connectNulls
+                    dot={{ r: 3.5, fill: color, strokeWidth: 2, stroke: "#fff" }}
+                    activeDot={{ r: 6, fill: color, stroke: "#fff", strokeWidth: 2 }}
+                  />
                 ))}
               </AreaChart>
             </ResponsiveContainer>

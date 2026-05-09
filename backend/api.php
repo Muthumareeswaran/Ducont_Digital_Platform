@@ -22,6 +22,8 @@ switch ($module) {
     case 'upload':          require __DIR__ . '/modules/upload.php';      break;
     case 'menus':           require __DIR__ . '/modules/menus.php';        break;
     case 'expenses':        require __DIR__ . '/modules/expenses.php';     break;
+    case 'lookup':          require __DIR__ . '/modules/lookup.php';       break;
+    case 'management_dashboard': require __DIR__ . '/modules/management_dashboard.php'; break;
     default:
         error("Unknown module: '$module'", 404);
 }

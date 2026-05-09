@@ -57,23 +57,20 @@ function ensureRbacTables(mysqli $db): void {
         ");
     }
 
-    // Self-healing seed — detects stale data and resets.
-    // Triggers if: wrong rows exist (old seed artifacts) OR Users&RBAC missing from Admin Manager.
+    // ── Admin self-heal (role-scoped: only touches admin rows) ──────────────────
     $wrongRows  = $db->query(
         "SELECT id FROM role_menu_access WHERE role='admin' AND designation='Admin Manager' AND menu_id IN (5,10,11) LIMIT 1"
     )->fetch_assoc();
-    $missingNew = $db->query(
+    $missingNew = (int)$db->query(
         "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='admin' AND designation='Admin Manager' AND menu_id=12"
     )->fetch_assoc()['n'];
-    $hasUpload  = (int)$db->query(
-        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='admin' AND menu_id=13"
+    $adminCount = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='admin'"
     )->fetch_assoc()['n'];
-    $acount = $db->query("SELECT COUNT(*) AS n FROM role_menu_access")->fetch_assoc()['n'];
 
-    if ((int)$acount === 0 || $wrongRows || (int)$missingNew === 0 || $hasUpload > 0) {
-        $db->query("DELETE FROM role_menu_access");
+    if ($adminCount === 0 || $wrongRows || $missingNew === 0) {
+        $db->query("DELETE FROM role_menu_access WHERE role = 'admin'");
         $db->query("INSERT INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
-            -- Admin Manager: 7 screens (no Data Upload), full CRUD
             ('admin','Admin Manager',  1,  0,1,0,0),
             ('admin','Admin Manager',  2,  1,1,1,1),
             ('admin','Admin Manager',  3,  1,1,1,1),
@@ -81,38 +78,58 @@ function ensureRbacTables(mysqli $db): void {
             ('admin','Admin Manager',  9,  1,1,1,1),
             ('admin','Admin Manager', 12,  1,1,1,1),
             ('admin','Admin Manager', 14,  1,1,1,1),
-            -- Admin Executive: 6 screens, CR only (no Dashboard, no Data Upload)
             ('admin','Admin Executive',  2,  1,1,0,0),
             ('admin','Admin Executive',  3,  1,1,0,0),
             ('admin','Admin Executive',  4,  1,1,0,0),
             ('admin','Admin Executive',  9,  1,1,0,0),
             ('admin','Admin Executive', 12,  1,1,0,0),
-            ('admin','Admin Executive', 14,  1,1,0,0),
-            -- Finance Manager: 7 screens, full CRUD
+            ('admin','Admin Executive', 14,  1,1,0,0)
+        ");
+    }
+
+    // ── Finance self-heal (role-scoped) ─────────────────────────────────────────
+    $financeCount = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='finance'"
+    )->fetch_assoc()['n'];
+
+    if ($financeCount === 0) {
+        $db->query("INSERT IGNORE INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
             ('finance','Finance Manager',  1,  0,1,0,0),
             ('finance','Finance Manager',  5,  1,1,1,1),
-            ('finance','Finance Manager',  6,  1,1,1,1),
+            ('finance','Finance Manager', 15,  1,1,1,1),
             ('finance','Finance Manager',  7,  1,1,1,1),
             ('finance','Finance Manager',  8,  0,1,0,0),
-            ('finance','Finance Manager', 12,  1,1,1,1),
-            ('finance','Finance Manager', 13,  1,1,1,1),
-            -- Finance Executive: 6 screens, CR only (no Dashboard)
             ('finance','Finance Executive',  5,  1,1,0,0),
-            ('finance','Finance Executive',  6,  1,1,0,0),
+            ('finance','Finance Executive', 15,  1,1,0,0),
             ('finance','Finance Executive',  7,  1,1,0,0),
-            ('finance','Finance Executive',  8,  0,1,0,0),
-            ('finance','Finance Executive', 12,  1,1,0,0),
-            ('finance','Finance Executive', 13,  1,1,0,0),
-            -- HR Manager: 4 screens, full CRUD
+            ('finance','Finance Executive',  8,  0,1,0,0)
+        ");
+    }
+
+    // ── HR self-heal (role-scoped) ───────────────────────────────────────────────
+    $hrCount = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='hr'"
+    )->fetch_assoc()['n'];
+
+    if ($hrCount === 0) {
+        $db->query("INSERT IGNORE INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
             ('hr','HR Manager',  1,  0,1,0,0),
             ('hr','HR Manager',  4,  1,1,1,1),
             ('hr','HR Manager', 12,  1,1,1,1),
             ('hr','HR Manager', 13,  1,1,1,1),
-            -- HR Executive: 3 screens, CR only (no Dashboard)
             ('hr','HR Executive',  4,  1,1,0,0),
             ('hr','HR Executive', 12,  1,1,0,0),
-            ('hr','HR Executive', 13,  1,1,0,0),
-            -- Management: 3 screens, R only
+            ('hr','HR Executive', 13,  1,1,0,0)
+        ");
+    }
+
+    // ── Management self-heal (role-scoped) ──────────────────────────────────────
+    $mgmtCount = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='management'"
+    )->fetch_assoc()['n'];
+
+    if ($mgmtCount === 0) {
+        $db->query("INSERT IGNORE INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
             ('management','',  1,  0,1,0,0),
             ('management','', 12,  0,1,0,0),
             ('management','', 13,  0,1,0,0)
@@ -307,10 +324,28 @@ if ($method === 'POST' && $action === 'list') {
 
     if (!$user) error("Invalid username or password", 401);
 
-    $r2       = $db->query("SELECT password_hash FROM users WHERE id = {$user['id']} LIMIT 1");
+    $r2       = $db->query("SELECT password_hash, plain_password FROM users WHERE id = {$user['id']} LIMIT 1");
     $hash_row = $r2->fetch_assoc();
 
-    if (!password_verify($password, $hash_row['password_hash'])) {
+    $storedHash = $hash_row['password_hash'] ?? '';
+    $plainDemoPassword = $hash_row['plain_password'] ?? '';
+
+    if (!password_verify($password, $storedHash)) {
+        $hashInfo = password_get_info($storedHash);
+        $hasInvalidSeedHash = ((int)($hashInfo['algo'] ?? 0) === 0);
+
+        if ($hasInvalidSeedHash && $plainDemoPassword !== '' && hash_equals($plainDemoPassword, $password)) {
+            $newHash = password_hash($password, PASSWORD_BCRYPT);
+            $userIdForHashUpdate = (int)$user['id'];
+            $stmt = $db->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
+            $stmt->bind_param("si", $newHash, $userIdForHashUpdate);
+            $stmt->execute();
+        } else {
+            error("Invalid username or password", 401);
+        }
+    }
+
+    if (!password_verify($password, $storedHash) && isset($newHash) && !password_verify($password, $newHash)) {
         error("Invalid username or password", 401);
     }
 
@@ -328,14 +363,11 @@ if ($method === 'POST' && $action === 'list') {
     $availableCompanies = fetchAvailableCompanies($db, $userId);
     $availableRegions   = fetchAvailableRegions($db, $userId);
 
-    // Require context selection if user has >1 company or >1 region
-    $requiresContextSelection = (count($availableCompanies) > 1 || count($availableRegions) > 1);
+    // Require context selection only when user has more than one region
+    $requiresContextSelection = (count($availableRegions) > 1);
 
-    // Auto-select if exactly 1 of each
-    $autoCompanyId = (!$requiresContextSelection && count($availableCompanies) === 1)
-        ? $availableCompanies[0]['id'] : null;
-    $autoRegionId  = (!$requiresContextSelection && count($availableRegions) === 1)
-        ? $availableRegions[0]['id'] : null;
+    // Auto-select region when user has exactly one
+    $autoRegionId = (count($availableRegions) === 1) ? $availableRegions[0]['id'] : null;
 
     $defaultRoute = '/dashboard';
     if (!empty($permissions)) {
@@ -352,7 +384,6 @@ if ($method === 'POST' && $action === 'list') {
         'requiresContextSelection' => $requiresContextSelection,
         'availableCompanies'       => $availableCompanies,
         'availableRegions'         => $availableRegions,
-        'activeCompanyId'          => $autoCompanyId,
         'activeRegionId'           => $autoRegionId,
     ]));
 }
@@ -383,25 +414,18 @@ if ($method === 'POST' && $action === 'switch_role') {
 }
 
 if ($method === 'POST' && ($action === 'select_context' || $action === 'switch_context')) {
-    $b         = getBody();
-    $userId    = (int)($b['userId']    ?? 0);
-    $companyId = (int)($b['companyId'] ?? 0);
-    $regionId  = trim($b['regionId']   ?? '');
+    $b        = getBody();
+    $userId   = (int)($b['userId']   ?? 0);
+    $regionId = trim($b['regionId']  ?? '');
 
-    if (!$userId || !$companyId || !$regionId) error("userId, companyId and regionId required", 400);
+    if (!$userId || !$regionId) error("userId and regionId required", 400);
 
-    // Validate this company/region belongs to this user
-    $chkC = $db->query(
-        "SELECT 1 FROM user_companies WHERE user_id = $userId AND company_id = $companyId LIMIT 1"
-    );
     $chkR = $db->query(
         "SELECT 1 FROM user_regions WHERE user_id = $userId AND region_id = '" . $db->real_escape_string($regionId) . "' LIMIT 1"
     );
-
-    if (!$chkC || $chkC->num_rows === 0) error("Company not in user's allowed list", 403);
     if (!$chkR || $chkR->num_rows === 0) error("Region not in user's allowed list", 403);
 
-    success(['activeCompanyId' => $companyId, 'activeRegionId' => $regionId]);
+    success(['activeRegionId' => $regionId]);
 }
 
 error("Method not allowed", 405);

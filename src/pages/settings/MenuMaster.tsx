@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useEffect, useMemo } from "react";
-import { menuApi, AccessMatrixEntry, MenuItem } from "@/lib/api";
+import { menuApi, companiesApi, Company, AccessMatrixEntry, MenuItem } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
@@ -8,23 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Menu, Save, ShieldAlert } from "lucide-react";
 
-// ─── Role → Designation map ───────────────────────────────────────────────────
-const ROLE_DESIGNATIONS: Record<string, { value: string; label: string }[]> = {
-  admin:      [{ value: "Admin Manager",    label: "Admin Manager"    },
-               { value: "Admin Executive",  label: "Admin Executive"  }],
-  finance:    [{ value: "Finance Manager",  label: "Finance Manager"  },
-               { value: "Finance Executive",label: "Finance Executive" }],
-  hr:         [{ value: "HR Manager",       label: "HR Manager"        },
-               { value: "HR Executive",     label: "HR Executive"      }],
-  management: [{ value: "",                 label: "Management"        }],
-};
-
-const ROLES = [
-  { value: "admin",      label: "Admin"      },
-  { value: "finance",    label: "Finance"    },
-  { value: "hr",         label: "HR"         },
-  { value: "management", label: "Management" },
-];
+import { useLookups } from "@/hooks/useLookups";
 
 type ColKey = "visible" | "can_create" | "can_read" | "can_update" | "can_delete";
 const COLUMNS: { key: ColKey; label: string }[] = [
@@ -44,11 +28,19 @@ type PendingMap = Record<number, PermRow>;
 
 function getRowFromMatrix(
   access: Record<string, AccessMatrixEntry[]>,
-  role: string, desig: string, menuId: number,
+  role: string, desig: string, companyId: number, menuId: number,
 ): PermRow {
-  const key   = `${role}|${desig}`;
-  const rows  = access[key] ?? [];
-  const entry = rows.find((r) => r.menu_id === menuId);
+  // Company-specific row takes priority over global (company_id=0) row
+  const specificKey = `${role}|${desig}|${companyId}`;
+  const globalKey   = `${role}|${desig}|0`;
+
+  const specificRows = access[specificKey] ?? [];
+  const globalRows   = access[globalKey]   ?? [];
+
+  const entry =
+    specificRows.find((r) => r.menu_id === menuId) ??
+    (companyId !== 0 ? globalRows.find((r) => r.menu_id === menuId) : undefined);
+
   if (!entry) return { can_read: false, can_create: false, can_update: false, can_delete: false };
   return {
     can_read:   !!entry.can_read,
@@ -87,20 +79,28 @@ function CheckboxToggle({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 export default function MenuMaster() {
-  const { getPermissions } = useApp();
-  const perm   = getPermissions("/dashboard/settings/menus");
+  const { getPermissions, activeRegionId } = useApp();
+  const lookups = useLookups();
+  const perm    = getPermissions("/dashboard/settings/menus");
   const { toast } = useToast();
-  const qc     = useQueryClient();
+  const qc      = useQueryClient();
 
-  const [selectedRole, setSelectedRole]   = useState("admin");
-  const [selectedDesig, setSelectedDesig] = useState("Admin Manager");
-  const [pending, setPending]             = useState<PendingMap>({});
-  const [isDirty, setIsDirty]             = useState(false);
-  const [isSaving, setIsSaving]           = useState(false);
+  const [selectedRole,    setSelectedRole]    = useState("");
+  const [selectedDesig,   setSelectedDesig]   = useState("");
+  const [selectedCompany, setSelectedCompany] = useState<number>(0);
+  const [pending,  setPending]  = useState<PendingMap>({});
+  const [isDirty,  setIsDirty]  = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ["menu-matrix"],
     queryFn: menuApi.matrix,
+  });
+
+  const { data: companies = [] } = useQuery<Company[]>({
+    queryKey: ["companies-all", activeRegionId],
+    queryFn: () => companiesApi.list("", activeRegionId ?? ""),
+    staleTime: 5 * 60 * 1000,
   });
 
   const setAccess = useMutation({
@@ -108,33 +108,40 @@ export default function MenuMaster() {
     onError: () => toast({ title: "Save failed", variant: "destructive" }),
   });
 
-  // Menus relevant to this role (menus that appear in access matrix for selected role)
+  // Menus relevant to this role + designation combination only
   const filteredMenus = useMemo<MenuItem[]>(() => {
     if (!data) return [];
-    const roleMenuIds = new Set<number>(
+    const prefix = selectedDesig
+      ? `${selectedRole}|${selectedDesig}|`
+      : `${selectedRole}||`;
+    const roleDesigMenuIds = new Set<number>(
       Object.entries(data.access)
-        .filter(([key]) => key.startsWith(selectedRole + "|"))
+        .filter(([key]) => key.startsWith(prefix))
         .flatMap(([, entries]) => entries.map((e) => e.menu_id))
     );
-    // If no access entries yet for this role, show all menus so admin can configure them
-    if (roleMenuIds.size === 0) return data.menus;
-    return data.menus.filter((m) => roleMenuIds.has(m.id));
-  }, [data, selectedRole]);
+    if (roleDesigMenuIds.size === 0) return data.menus;
+    return data.menus.filter((m) => roleDesigMenuIds.has(m.id));
+  }, [data, selectedRole, selectedDesig]);
 
   useEffect(() => {
-    const desigs = ROLE_DESIGNATIONS[selectedRole] ?? [];
-    setSelectedDesig(desigs[0]?.value ?? "");
-  }, [selectedRole]);
+    if (lookups.roles.length && !selectedRole) setSelectedRole(lookups.roles[0]);
+  }, [lookups.roles, selectedRole]);
 
+  useEffect(() => {
+    const desigs = lookups.role_designations[selectedRole] ?? [];
+    setSelectedDesig(desigs[0] ?? "");
+  }, [selectedRole, lookups.role_designations]);
+
+  // Re-populate pending whenever role / desig / company / data changes
   useEffect(() => {
     if (!data) return;
     const map: PendingMap = {};
     filteredMenus.forEach((m) => {
-      map[m.id] = getRowFromMatrix(data.access, selectedRole, selectedDesig, m.id);
+      map[m.id] = getRowFromMatrix(data.access, selectedRole, selectedDesig, selectedCompany, m.id);
     });
     setPending(map);
     setIsDirty(false);
-  }, [data, selectedRole, selectedDesig, filteredMenus]);
+  }, [data, selectedRole, selectedDesig, selectedCompany, filteredMenus]);
 
   const visibleCount = useMemo(
     () => Object.values(pending).filter((r) => r.can_read).length,
@@ -168,7 +175,8 @@ export default function MenuMaster() {
         filteredMenus.map((m) => {
           const row = pending[m.id] ?? { can_read: false, can_create: false, can_update: false, can_delete: false };
           return setAccess.mutateAsync({
-            role: selectedRole, designation: selectedDesig, menu_id: m.id,
+            role: selectedRole, designation: selectedDesig,
+            company_id: selectedCompany, menu_id: m.id,
             can_create: row.can_create, can_read: row.can_read,
             can_update: row.can_update, can_delete: row.can_delete,
           });
@@ -176,7 +184,13 @@ export default function MenuMaster() {
       );
       await qc.invalidateQueries({ queryKey: ["menu-matrix"] });
       setIsDirty(false);
-      toast({ title: "Changes saved", description: `Permissions updated for ${selectedDesig || selectedRole}` });
+      const companyLabel = selectedCompany === 0
+        ? "All Companies"
+        : (companies.find(c => c.id === selectedCompany)?.name ?? `Company ${selectedCompany}`);
+      toast({
+        title: "Changes saved",
+        description: `Permissions updated for ${selectedDesig || selectedRole} — ${companyLabel}`,
+      });
     } catch {
       toast({ title: "Save failed", variant: "destructive" });
     } finally {
@@ -193,6 +207,10 @@ export default function MenuMaster() {
     );
   }
 
+  const selectedCompanyName = selectedCompany === 0
+    ? "All Companies"
+    : (companies.find(c => c.id === selectedCompany)?.name ?? "");
+
   return (
     <div className="p-6 space-y-5">
 
@@ -205,7 +223,7 @@ export default function MenuMaster() {
           <div>
             <h1 className="text-xl font-bold text-foreground">Menu Master</h1>
             <p className="text-sm text-muted-foreground">
-              Configure screen visibility and permissions per role + designation
+              Configure screen visibility and permissions per company, role &amp; designation
             </p>
           </div>
         </div>
@@ -223,12 +241,17 @@ export default function MenuMaster() {
         )}
       </div>
 
-      {/* ── Filter card (A) ── */}
+      {/* ── Filter card ── */}
       <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-5 mb-6">
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">Filter by Role &amp; Designation</h3>
-            <p className="text-xs text-slate-400 mt-0.5">Changes take effect on the user's next login or role switch.</p>
+            <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+              Filter by Company, Role &amp; Designation
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Changes take effect on the user's next login or role switch.
+              Company-specific settings override "All Companies" defaults.
+            </p>
           </div>
           {!isLoading && (
             <Badge variant="secondary" className="text-xs font-medium px-3 py-1 h-8 rounded-lg">
@@ -237,27 +260,56 @@ export default function MenuMaster() {
           )}
         </div>
         <div className="flex flex-wrap items-end gap-4">
+          {/* Company */}
+          <div className="space-y-1.5 min-w-[200px]">
+            <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Company</label>
+            <Select value={String(selectedCompany)} onValueChange={(v) => setSelectedCompany(Number(v))}>
+              <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">All Companies (default)</SelectItem>
+                {companies.map((c) => (
+                  <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {/* Role */}
           <div className="space-y-1.5 min-w-[160px]">
             <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Role</label>
             <Select value={selectedRole} onValueChange={setSelectedRole}>
               <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {ROLES.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}
+                {lookups.roles.map((r) => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
+          {/* Designation */}
           <div className="space-y-1.5 min-w-[190px]">
             <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Designation</label>
             <Select value={selectedDesig} onValueChange={setSelectedDesig}>
               <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {(ROLE_DESIGNATIONS[selectedRole] ?? []).map((d) => (
-                  <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
+                {(lookups.role_designations[selectedRole] ?? []).map((d) => (
+                  <SelectItem key={d} value={d}>{d}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
         </div>
+
+        {/* Context pill — shows what you're editing */}
+        {selectedRole && (
+          <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+            <span>Editing:</span>
+            <Badge variant="outline" className="text-xs">{selectedCompanyName}</Badge>
+            <span>·</span>
+            <Badge variant="outline" className="text-xs capitalize">{selectedRole}</Badge>
+            {selectedDesig && <>
+              <span>·</span>
+              <Badge variant="outline" className="text-xs">{selectedDesig}</Badge>
+            </>}
+          </div>
+        )}
       </div>
 
       {/* ── Permissions table ── */}
@@ -268,7 +320,6 @@ export default function MenuMaster() {
       ) : data && (
         <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
           <table className="w-full text-sm">
-            {/* B — distinct header */}
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-900/50">
                 <th className="text-left px-4 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider w-1/3">Screen Name</th>
@@ -281,12 +332,13 @@ export default function MenuMaster() {
               {filteredMenus.map((menu: MenuItem, idx: number) => {
                 const row     = pending[menu.id] ?? { can_read: false, can_create: false, can_update: false, can_delete: false };
                 const visible = row.can_read;
-                /* C — alternating + hover; D — non-visible rows muted */
                 return (
                   <tr
                     key={menu.id}
                     className={`border-b border-slate-100 dark:border-slate-700 transition-colors
-                      ${visible ? (idx % 2 === 0 ? 'bg-white dark:bg-slate-800' : 'bg-slate-50/50 dark:bg-slate-800/50') : 'opacity-40 pointer-events-none bg-slate-50 dark:bg-slate-900'}
+                      ${visible
+                        ? (idx % 2 === 0 ? 'bg-white dark:bg-slate-800' : 'bg-slate-50/50 dark:bg-slate-800/50')
+                        : 'bg-slate-50 dark:bg-slate-900'}
                       ${visible ? 'hover:bg-blue-50/30 dark:hover:bg-blue-900/10' : ''}`}
                   >
                     <td className="px-4 py-3">
@@ -315,7 +367,6 @@ export default function MenuMaster() {
               })}
             </tbody>
           </table>
-          {/* E — second save button at bottom of table */}
           {perm.can_update && (
             <div className="flex justify-between items-center pt-4 px-4 pb-4 mt-2 border-t border-slate-200 dark:border-slate-700">
               <p className="text-xs text-slate-400">Changes apply on next login or role switch</p>

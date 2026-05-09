@@ -9,8 +9,8 @@ if ($method === 'GET' && ($action ?? '') === 'next_code') {
 
 if ($method === 'GET') {
     $search  = $_GET['search'] ?? '';
-    $company = $_GET['company_id'] ?? '';
     $region  = strtoupper(trim($_GET['region'] ?? ($_GET['scope_region'] ?? 'ALL')));
+    $uid     = (int)($_GET['user_id'] ?? 0);
     $sql = "SELECT e.*, c.name AS company_name, c.region AS company_region
             FROM employees e
             LEFT JOIN companies c ON e.company_id = c.id
@@ -19,14 +19,11 @@ if ($method === 'GET') {
         $s    = $db->real_escape_string($search);
         $sql .= " AND (e.name LIKE '%$s%' OR e.emp_code LIKE '%$s%' OR e.designation LIKE '%$s%' OR e.department LIKE '%$s%')";
     }
-    if ($company) {
-        $cid  = (int)$company;
-        $sql .= " AND e.company_id = $cid";
-    }
     if ($region !== 'ALL') {
         $r = $db->real_escape_string($region);
         $sql .= " AND c.region = '$r'";
     }
+    if ($uid) $sql .= " AND e.company_id IN (SELECT company_id FROM user_companies WHERE user_id = $uid)";
     $sql .= " ORDER BY e.name";
     $result = $db->query($sql);
     $rows   = [];

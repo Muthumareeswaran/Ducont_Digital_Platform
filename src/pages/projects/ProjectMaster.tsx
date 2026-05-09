@@ -13,10 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Label } from "@/components/ui/label";
 import { projectsApi, companiesApi, customersApi, type Project } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
+import { useLookups } from "@/hooks/useLookups";
 
-const LOBS = ["Service", "Products", "Consulting", "FSM"];
 const STATUSES = ["active", "on-hold", "completed", "cancelled"];
-const CURRENCIES = ["USD", "AED", "INR", "SGD"];
 
 type FormData = {
   project_code: string; name: string; company_id: number; customer_id: number;
@@ -54,25 +53,28 @@ const fmt = (n: number, cur: string) =>
 
 export default function ProjectMaster() {
   const qc = useQueryClient();
-  const { activeRegionId, activeCompanyId, getPermissions } = useApp();
+  const { activeRegionId, getPermissions, currentUser } = useApp();
+  const lookups = useLookups();
   const perm = getPermissions("/dashboard/projects/master");
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
+  const [filterCompany, setFilterCompany] = useState<number | undefined>(undefined);
   const [open, setOpen] = useState(false);
   const [massUpload, setMassUpload] = useState(false);
   const [editing, setEditing] = useState<Project | null>(null);
   const [form, setForm] = useState<FormData>(emptyForm);
 
-  const companyId = activeCompanyId ?? 0;
-
-  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId ?? '') });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId, currentUser?.id], queryFn: () => companiesApi.list('', activeRegionId ?? '', currentUser?.id ?? 0) });
   const { data: customers = [] } = useQuery({ queryKey: ["customers", activeRegionId], queryFn: () => customersApi.list('', activeRegionId ?? '') });
   const { data = [], isLoading } = useQuery({
-    queryKey: ["projects", search, activeRegionId, companyId],
-    queryFn: () => projectsApi.list(search, activeRegionId ?? '', companyId),
+    queryKey: ["projects", search, activeRegionId, currentUser?.id],
+    queryFn: () => projectsApi.list(search, activeRegionId ?? '', currentUser?.id ?? 0),
   });
 
-  const filtered = filterStatus === "all" ? data : data.filter((p) => p.status?.toLowerCase() === filterStatus);
+  const filtered = data.filter((p) =>
+    (filterStatus === "all" || p.status?.toLowerCase() === filterStatus) &&
+    (!filterCompany || Number(p.company_id) === filterCompany)
+  );
 
   const createMutation = useMutation({
     mutationFn: (d: Omit<Project, "id" | "company_name" | "customer_name">) => projectsApi.create(d),
@@ -88,6 +90,8 @@ export default function ProjectMaster() {
     mutationFn: (id: number) => projectsApi.remove(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
   });
+
+  useEffect(() => { setFilterCompany(undefined); }, [activeRegionId]);
 
   useEffect(() => {
     if (!open || editing) return;
@@ -156,6 +160,13 @@ export default function ProjectMaster() {
           <div className="flex items-center gap-3">
             <Search className="w-4 h-4 text-muted-foreground" />
             <Input placeholder="Search projects..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
+            <Select value={filterCompany ? String(filterCompany) : "all"} onValueChange={(v) => setFilterCompany(v === "all" ? undefined : +v)}>
+              <SelectTrigger className="w-48"><SelectValue placeholder="All Companies" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Companies</SelectItem>
+                {companies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
             <Select value={filterStatus} onValueChange={setFilterStatus}>
               <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -240,7 +251,7 @@ export default function ProjectMaster() {
               <div className="space-y-1"><Label>Company</Label>
                 <Select value={form.company_id ? String(form.company_id) : ""} onValueChange={(v) => setForm({ ...form, company_id: +v })}>
                   <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
-                  <SelectContent>{companies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.code}</SelectItem>)}</SelectContent>
+                  <SelectContent>{companies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1"><Label>Customer</Label>
@@ -254,7 +265,7 @@ export default function ProjectMaster() {
               <div className="space-y-1"><Label>LOB</Label>
                 <Select value={form.lob} onValueChange={(v) => setForm({ ...form, lob: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{LOBS.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.lobs.map((l) => <SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1"><Label>Project Manager</Label><Input value={form.project_manager} onChange={(e) => setForm({ ...form, project_manager: e.target.value })} /></div>
@@ -264,7 +275,7 @@ export default function ProjectMaster() {
               <div className="space-y-1"><Label>Currency</Label>
                 <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
+                  <SelectContent>{lookups.currencies.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </div>

@@ -11,12 +11,15 @@ if ($method === 'GET') {
     $search = $_GET['search'] ?? '';
     $scope  = $db->real_escape_string($_GET['scope_region'] ?? 'all');
     if (!$scope) $scope = 'all';
-    $sql = "SELECT * FROM customers WHERE ('all' = '$scope' OR region = '$scope')";
+    $sql = "SELECT cu.*, co.name AS company_name
+            FROM customers cu
+            LEFT JOIN companies co ON cu.company_id = co.id
+            WHERE ('all' = '$scope' OR cu.region = '$scope')";
     if ($search) {
         $s = $db->real_escape_string($search);
-        $sql .= " AND (name LIKE '%$s%' OR code LIKE '%$s%' OR industry LIKE '%$s%')";
+        $sql .= " AND (cu.name LIKE '%$s%' OR cu.code LIKE '%$s%' OR cu.industry LIKE '%$s%')";
     }
-    $sql .= " ORDER BY name";
+    $sql .= " ORDER BY cu.name";
     $result = $db->query($sql);
     $rows = [];
     while ($row = $result->fetch_assoc()) $rows[] = $row;
@@ -31,14 +34,15 @@ if ($method === 'POST') {
         if (empty(trim((string)($b[$field] ?? '')))) $missing[] = $field;
     }
     if (!empty($missing)) error('Missing required fields: ' . implode(', ', $missing), 400);
-    $validRegions = ['IND', 'UAE', 'SGP', 'USA'];
+    $validRegions = ['IND', 'UAE', 'SGP', 'USA', 'ME', 'APAC'];
     if (!in_array(strtoupper($b['region']), $validRegions)) {
-        error("Invalid region '{$b['region']}'. Must be one of: IND, UAE, SGP, USA", 400);
+        error("Invalid region '{$b['region']}'. Must be one of: " . implode(', ', $validRegions), 400);
     }
     try {
-        $stmt = $db->prepare("INSERT INTO customers (code,name,industry,country,region,active) VALUES (?,?,?,?,?,?)");
+        $company_id = !empty($b['company_id']) ? (int)$b['company_id'] : null;
+        $stmt = $db->prepare("INSERT INTO customers (code,name,company_id,industry,country,region,active) VALUES (?,?,?,?,?,?,?)");
         $active = (int)($b['active'] ?? 1);
-        $stmt->bind_param("sssssi", $b['code'],$b['name'],$b['industry'],$b['country'],$b['region'],$active);
+        $stmt->bind_param("ssisssi", $b['code'],$b['name'],$company_id,$b['industry'],$b['country'],$b['region'],$active);
         $stmt->execute();
         success(['id' => $db->insert_id], 201);
     } catch (mysqli_sql_exception $e) {
@@ -58,9 +62,10 @@ if ($method === 'POST') {
 
 if ($method === 'PUT' && $id) {
     $b = getBody();
-    $stmt = $db->prepare("UPDATE customers SET code=?,name=?,industry=?,country=?,region=?,active=? WHERE id=?");
+    $company_id = !empty($b['company_id']) ? (int)$b['company_id'] : null;
+    $stmt = $db->prepare("UPDATE customers SET code=?,name=?,company_id=?,industry=?,country=?,region=?,active=? WHERE id=?");
     $active = (int)($b['active'] ?? 1);
-    $stmt->bind_param("sssssii", $b['code'],$b['name'],$b['industry'],$b['country'],$b['region'],$active,$id);
+    $stmt->bind_param("ssisssii", $b['code'],$b['name'],$company_id,$b['industry'],$b['country'],$b['region'],$active,$id);
     $stmt->execute();
     success(['updated' => $stmt->affected_rows]);
 }

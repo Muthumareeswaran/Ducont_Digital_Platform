@@ -11,21 +11,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { usersApi, AppUser } from "@/lib/api";
+import { usersApi, companiesApi, AppUser, Company } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
-
-type Role = "Admin" | "Finance Manager" | "Finance Viewer" | "HR Manager" | "Project Manager" | "Read Only";
-
-const SYSTEM_ROLES = ["admin", "finance", "hr", "management"] as const;
-
-const DESIGNATION_MAP: Record<string, string[]> = {
-  admin:      ["Admin Manager", "Admin Executive"],
-  finance:    ["Finance Manager", "Finance Executive"],
-  hr:         ["HR Manager", "HR Executive"],
-  management: ["Management"],
-};
-
-const ALL_REGIONS = ["IND", "UAE", "SGP", "USA"];
+import { useLookups } from "@/hooks/useLookups";
 
 const roleColor = (r: string) => ({
   admin:      "bg-purple-100 text-purple-800",
@@ -41,7 +29,7 @@ type FormState = {
 
 const emptyForm: FormState = {
   username: "", full_name: "", email: "", password: "",
-  role: "finance", designation: "Finance Executive", company_ids: "", region_ids: "", active: 1,
+  role: "", designation: "", company_ids: "", region_ids: "", active: 1,
 };
 
 function toArr(ids: string): string[] {
@@ -54,8 +42,9 @@ function toggleItem(list: string[], item: string) {
 export default function UserManagement() {
   const qc = useQueryClient();
   const { activeRegionId, getPermissions, activeDesignation } = useApp();
+  const lookups = useLookups();
   const perm = getPermissions("/dashboard/settings/users");
-  const isManager = activeDesignation.toLowerCase().includes("manager");
+  const isManager = (activeDesignation ?? "").toLowerCase().includes("manager");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -64,6 +53,12 @@ export default function UserManagement() {
   const { data: users = [], isLoading } = useQuery({
     queryKey: ["users", search, activeRegionId],
     queryFn: () => usersApi.list(search, activeRegionId ?? ''),
+  });
+
+  const { data: allCompanies = [] } = useQuery<Company[]>({
+    queryKey: ["companies-all", activeRegionId],
+    queryFn: () => companiesApi.list("", activeRegionId ?? ""),
+    staleTime: 5 * 60 * 1000,
   });
 
   const createMut = useMutation({
@@ -101,7 +96,7 @@ export default function UserManagement() {
 
   const selectedCompanies = toArr(form.company_ids);
   const selectedRegions   = toArr(form.region_ids);
-  const designations      = DESIGNATION_MAP[form.role] ?? [];
+  const designations      = form.role ? (lookups.role_designations[form.role] ?? lookups.designations) : lookups.designations;
   const isSaving          = createMut.isPending || updateMut.isPending;
 
   return (
@@ -236,9 +231,9 @@ export default function UserManagement() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1"><Label>Role</Label>
-                <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v, designation: DESIGNATION_MAP[v]?.[0] ?? "" })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{SYSTEM_ROLES.map((r) => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}</SelectContent>
+                <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v, designation: lookups.role_designations[v]?.[0] ?? "" })}>
+                  <SelectTrigger><SelectValue placeholder="Select role" /></SelectTrigger>
+                  <SelectContent>{lookups.roles.map((r) => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1"><Label>Designation</Label>
@@ -257,7 +252,7 @@ export default function UserManagement() {
                       checked={selectedCompanies.includes(String(c.id))}
                       onCheckedChange={() => setForm({ ...form, company_ids: toggleItem(selectedCompanies, String(c.id)).join(",") })}
                     />
-                    <span className="text-sm">{c.code}</span>
+                    <span className="text-sm">{c.code} — {c.name}</span>
                   </label>
                 ))}
               </div>
@@ -265,7 +260,7 @@ export default function UserManagement() {
             <div className="space-y-2">
               <Label>Region Access</Label>
               <div className="flex flex-wrap gap-2">
-                {ALL_REGIONS.map((r) => (
+                {lookups.regions.map((r) => (
                   <label key={r} className="flex items-center gap-1.5 cursor-pointer">
                     <Checkbox
                       checked={selectedRegions.includes(r)}
