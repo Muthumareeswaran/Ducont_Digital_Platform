@@ -27,7 +27,10 @@ if ($method === 'GET') {
     $sql .= " ORDER BY e.name";
     $result = $db->query($sql);
     $rows   = [];
-    while ($row = $result->fetch_assoc()) $rows[] = $row;
+    while ($row = $result->fetch_assoc()) {
+        $row['active'] = (int)$row['active'];
+        $rows[] = $row;
+    }
     success($rows);
 }
 
@@ -40,19 +43,22 @@ if ($method === 'POST') {
     }
     if (!empty($missing)) error('Missing required fields: ' . implode(', ', $missing), 400);
     try {
-        $active     = (int)($b['active']        ?? 1);
-        $company_id = (int)($b['company_id']    ?? 0);
-        $cost       = (float)($b['cost_per_month'] ?? 0);
-        $email      = $b['email']      ?? null;
-        $role       = $b['role']       ?? '';
+        $active           = (int)($b['active']           ?? 1);
+        $company_id       = (int)($b['company_id']       ?? 0);
+        $cost             = (float)($b['cost_per_month'] ?? 0);
+        $email            = $b['email']                  ?? null;
+        $role             = $b['role']                   ?? '';
+        $attrition_date   = !empty($b['attrition_date']) ? $b['attrition_date'] : null;
+        $attrition_desc   = !empty($b['attrition_description']) ? $b['attrition_description'] : null;
         $stmt = $db->prepare(
-            "INSERT INTO employees (emp_code,name,email,company_id,department,designation,role,cost_per_month,currency,join_date,active)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+            "INSERT INTO employees (emp_code,name,email,company_id,department,designation,role,cost_per_month,currency,join_date,active,attrition_date,attrition_description)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
-        $stmt->bind_param("sssisssdssi",
+        $stmt->bind_param("sssisssdssiss",
             $b['emp_code'], $b['name'], $email,
             $company_id, $b['department'], $b['designation'], $role,
-            $cost, $b['currency'], $b['join_date'], $active
+            $cost, $b['currency'], $b['join_date'], $active,
+            $attrition_date, $attrition_desc
         );
         $stmt->execute();
         success(['id' => $db->insert_id], 201);
@@ -72,19 +78,22 @@ if ($method === 'POST') {
 }
 
 if ($method === 'PUT' && $id) {
-    $b          = getBody();
-    $active     = (int)($b['active']           ?? 1);
-    $company_id = (int)($b['company_id']       ?? 0);
-    $cost       = (float)($b['cost_per_month'] ?? 0);
-    $email      = $b['email'] ?? null;
-    $role       = $b['role']  ?? '';
+    $b                = getBody();
+    $active           = (int)($b['active']           ?? 1);
+    $company_id       = (int)($b['company_id']       ?? 0);
+    $cost             = (float)($b['cost_per_month'] ?? 0);
+    $email            = $b['email'] ?? null;
+    $role             = $b['role']  ?? '';
+    $attrition_date   = !empty($b['attrition_date']) ? $b['attrition_date'] : null;
+    $attrition_desc   = !empty($b['attrition_description']) ? $b['attrition_description'] : null;
     $stmt = $db->prepare(
-        "UPDATE employees SET emp_code=?,name=?,email=?,company_id=?,department=?,designation=?,role=?,cost_per_month=?,currency=?,join_date=?,active=? WHERE id=?"
+        "UPDATE employees SET emp_code=?,name=?,email=?,company_id=?,department=?,designation=?,role=?,cost_per_month=?,currency=?,join_date=?,active=?,attrition_date=?,attrition_description=? WHERE id=?"
     );
-    $stmt->bind_param("sssisssdssii",
+    $stmt->bind_param("sssisssdssissi",
         $b['emp_code'], $b['name'], $email,
         $company_id, $b['department'], $b['designation'], $role,
-        $cost, $b['currency'], $b['join_date'], $active, $id
+        $cost, $b['currency'], $b['join_date'], $active,
+        $attrition_date, $attrition_desc, $id
     );
     $stmt->execute();
     success(['updated' => $stmt->affected_rows]);

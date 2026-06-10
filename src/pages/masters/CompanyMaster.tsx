@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search, Upload, Download } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Upload } from "lucide-react";
 import MassUploadModal from "@/components/MassUploadModal";
-import * as XLSX from "xlsx";
+import { ExportDropdown } from "@/components/ExportDropdown";
+import { exportToExcel, exportToPDF } from "@/lib/exportUtils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +21,7 @@ import { Label } from "@/components/ui/label";
 import { companiesApi, type Company } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
 import { useLookups } from "@/hooks/useLookups";
+import { useToast } from "@/hooks/use-toast";
 
 type FormData = {
   code: string;
@@ -37,11 +39,17 @@ const emptyForm: FormData = {
   transaction_currency: "", reporting_currency: "USD", active: 1,
 };
 
-export default function CompanyMaster() {
+export default function CompanyMaster({ readOnly = false, fullAccess = false }: { readOnly?: boolean; fullAccess?: boolean }) {
   const qc = useQueryClient();
-  const { activeRegionId, getPermissions, currentUser } = useApp();
+  const { toast } = useToast();
+  const { activeRegionId, getPermissions, currentUser, activeDesignation, activeCompanyId } = useApp();
+  const isFinanceExecutive = activeDesignation === 'Finance Executive';
+  const companyFilter = isFinanceExecutive ? (activeCompanyId ?? 0) : 0;
   const lookups = useLookups();
-  const perm = getPermissions("/dashboard/masters/company");
+  const basePerm = getPermissions("/dashboard/masters/company");
+  const perm = fullAccess
+    ? { can_read: true, can_create: true, can_update: true, can_delete: true }
+    : basePerm;
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [massUpload, setMassUpload] = useState(false);
@@ -49,23 +57,26 @@ export default function CompanyMaster() {
   const [form, setForm] = useState<FormData>(emptyForm);
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["companies", search, activeRegionId, currentUser?.id],
-    queryFn: () => companiesApi.list(search, activeRegionId ?? '', currentUser?.id ?? 0),
+    queryKey: ["companies", search, activeRegionId, currentUser?.id, companyFilter],
+    queryFn: () => companiesApi.list(search, activeRegionId ?? '', currentUser?.id ?? 0, companyFilter),
   });
 
   const createMutation = useMutation({
     mutationFn: (d: Omit<Company, "id">) => companiesApi.create(d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companies"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companies"] }); setOpen(false); toast({ title: "Company created successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to create company", description: e.message, variant: "destructive" }),
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, d }: { id: number; d: Partial<Company> }) => companiesApi.update(id, d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companies"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companies"] }); setOpen(false); toast({ title: "Company updated successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to update company", description: e.message, variant: "destructive" }),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => companiesApi.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["companies"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["companies"] }); toast({ title: "Company deleted" }); },
+    onError: (e: Error) => toast({ title: "Failed to delete company", description: e.message, variant: "destructive" }),
   });
 
   useEffect(() => {
@@ -106,14 +117,12 @@ export default function CompanyMaster() {
         </div>
         <div className="flex gap-2">
           {perm.can_read && data.length > 0 && (
-            <Button size="sm" variant="outline" onClick={() => {
-              const ws = XLSX.utils.json_to_sheet(data.map(({ id: _id, ...r }) => r));
-              const wb = XLSX.utils.book_new();
-              XLSX.utils.book_append_sheet(wb, ws, "Companies");
-              XLSX.writeFile(wb, "companies_export.xlsx");
-            }}><Download className="w-4 h-4 mr-2" />Export</Button>
+            <ExportDropdown
+              onExcel={() => exportToExcel("companies_export.xlsx", data.map(({ id: _id, ...r }) => r))}
+              onPDF={() => exportToPDF("companies_export.pdf", "Company Master", data.map(({ id: _id, ...r }) => r))}
+            />
           )}
-          {perm.can_create && (
+          {perm.can_create && !readOnly && (
             <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Company</Button>
           )}
         </div>
@@ -156,7 +165,14 @@ export default function CompanyMaster() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.map((c) => (
+                {data.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">
+                      <p className="font-medium">No companies found</p>
+                      <p className="text-xs mt-1">Add a company to get started</p>
+                    </TableCell>
+                  </TableRow>
+                ) : data.map((c) => (
                   <TableRow key={c.id}>
                     <TableCell className="font-mono text-sm">{c.code}</TableCell>
                     <TableCell className="font-medium">{c.name}</TableCell>
@@ -171,10 +187,10 @@ export default function CompanyMaster() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
-                        {perm.can_update && (
+                        {perm.can_update && !readOnly && (
                           <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="w-4 h-4" /></Button>
                         )}
-                        {perm.can_delete && (
+                        {perm.can_delete && !readOnly && (
                           <Button
                             variant="ghost" size="icon" className="text-destructive"
                             onClick={() => { if (confirm("Delete this company?")) deleteMutation.mutate(c.id); }}

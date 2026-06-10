@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search, Shield, Download, Globe } from "lucide-react";
-import * as XLSX from "xlsx";
+import { Plus, Pencil, Trash2, Search, Shield, Globe } from "lucide-react";
+import { ExportDropdown } from "@/components/ExportDropdown";
+import { exportToExcel, exportToPDF } from "@/lib/exportUtils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { usersApi, companiesApi, AppUser, Company } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
 import { useLookups } from "@/hooks/useLookups";
+import { useToast } from "@/hooks/use-toast";
 
 const roleColor = (r: string) => ({
   admin:      "bg-purple-100 text-purple-800",
@@ -41,6 +43,7 @@ function toggleItem(list: string[], item: string) {
 
 export default function UserManagement() {
   const qc = useQueryClient();
+  const { toast } = useToast();
   const { activeRegionId, getPermissions, activeDesignation } = useApp();
   const lookups = useLookups();
   const perm = getPermissions("/dashboard/settings/users");
@@ -64,18 +67,21 @@ export default function UserManagement() {
   const createMut = useMutation({
     mutationFn: (data: FormState) =>
       usersApi.create({ ...data, password: data.password || "changeme123" }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); setOpen(false); toast({ title: "User created successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to create user", description: e.message, variant: "destructive" }),
   });
 
   const updateMut = useMutation({
     mutationFn: ({ id, data }: { id: number; data: FormState }) =>
       usersApi.update(id, { ...data, ...(data.password ? { password: data.password } : {}) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); setOpen(false); toast({ title: "User updated successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to update user", description: e.message, variant: "destructive" }),
   });
 
   const deleteMut = useMutation({
     mutationFn: (id: number) => usersApi.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["users"] }); toast({ title: "User deleted" }); },
+    onError: (e: Error) => toast({ title: "Failed to delete user", description: e.message, variant: "destructive" }),
   });
 
   const openAdd = () => { setEditingId(null); setForm(emptyForm); setOpen(true); };
@@ -108,20 +114,20 @@ export default function UserManagement() {
           <Badge variant="outline" className="mt-1 text-xs border-blue-400 text-blue-700">{activeRegionId ? `${activeRegionId} only` : "All Regions"}</Badge>
         </div>
         <div className="flex gap-2">
-          {perm.can_read && users.length > 0 && (
-            <Button size="sm" variant="outline" onClick={() => {
-              const safe = users.map(({ id: _id, ...r }) => {
-                const { ...row } = r as Record<string, unknown>;
-                delete row.password_hash;
-                delete row.plain_password;
-                return row;
-              });
-              const ws = XLSX.utils.json_to_sheet(safe);
-              const wb = XLSX.utils.book_new();
-              XLSX.utils.book_append_sheet(wb, ws, "Users");
-              XLSX.writeFile(wb, "users_export.xlsx");
-            }}><Download className="w-4 h-4 mr-2" />Export</Button>
-          )}
+          {perm.can_read && users.length > 0 && (() => {
+            const safe = users.map(({ id: _id, ...r }) => {
+              const { ...row } = r as Record<string, unknown>;
+              delete row.password_hash;
+              delete row.plain_password;
+              return row;
+            });
+            return (
+              <ExportDropdown
+                onExcel={() => exportToExcel("users_export.xlsx", safe)}
+                onPDF={() => exportToPDF("users_export.pdf", "User Management", safe)}
+              />
+            );
+          })()}
           {isManager && perm.can_create && (
             <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add User</Button>
           )}

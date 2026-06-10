@@ -20,7 +20,7 @@ const stats = [
 ];
 
 const Login = () => {
-  const { setIsLoggedIn, setCurrentUser, isLoggedIn, activeRegionId } = useApp();
+  const { setIsLoggedIn, setCurrentUser, isLoggedIn, activeRegionId, activeCompanyId, role, activeDesignation } = useApp();
   const navigate = useNavigate();
 
   const [username, setUsername] = useState("");
@@ -30,10 +30,16 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false);
 
   // Already authenticated — skip the login form entirely
+  // Management and Finance Manager go straight to dashboard (no region lock)
   if (isLoggedIn) {
-    return !activeRegionId
-      ? <Navigate to="/select-context" replace />
-      : <Navigate to="/dashboard" replace />;
+    const isFinanceExecutive = role === 'finance' && activeDesignation === 'Finance Executive';
+    const hasFullContext = isFinanceExecutive
+      ? activeRegionId !== null && activeCompanyId !== null
+      : activeRegionId !== null;
+    if (role === 'management' || hasFullContext) {
+      return <Navigate to="/dashboard" replace />;
+    }
+    return <Navigate to="/select-context" replace />;
   }
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -48,13 +54,22 @@ const Login = () => {
       const user = await authApi.login(username.trim(), password);
       setCurrentUser(user);
       setIsLoggedIn(true);
-      if (user.requiresContextSelection) {
+      const r = (user.activeRole ?? user.role ?? '').toLowerCase();
+      const d = (user.activeDesignation ?? user.designation ?? '');
+      const isFinanceManager   = r === 'finance' && d === 'Finance Manager';
+      const isFinanceExecutive  = r === 'finance' && d === 'Finance Executive';
+      if ((user.requiresContextSelection || isFinanceExecutive) && !isFinanceManager) {
         navigate("/select-context");
       } else {
         navigate(user.defaultRoute ?? "/dashboard");
       }
-    } catch {
-      setError("Invalid credentials. Please try again.");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('fetch') || msg.toLowerCase().includes('network') || msg.toLowerCase().includes('failed to fetch')) {
+        setError("Cannot reach server. Make sure XAMPP/Apache is running.");
+      } else {
+        setError("Invalid credentials. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -196,7 +211,7 @@ const Login = () => {
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => { setPassword(e.target.value); setError(""); }}
-                    className="h-11 border-gray-200 bg-gray-50 focus:bg-white text-sm pr-11"
+                    className="h-11 border-gray-200 bg-gray-50 focus:bg-white text-sm pr-11 [&::-ms-reveal]:hidden [&::-ms-clear]:hidden [&::-webkit-credentials-auto-fill-button]:hidden"
                     autoComplete="current-password"
                   />
                   <button

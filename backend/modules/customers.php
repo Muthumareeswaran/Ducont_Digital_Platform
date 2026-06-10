@@ -22,7 +22,10 @@ if ($method === 'GET') {
     $sql .= " ORDER BY cu.name";
     $result = $db->query($sql);
     $rows = [];
-    while ($row = $result->fetch_assoc()) $rows[] = $row;
+    while ($row = $result->fetch_assoc()) {
+        $row['active'] = (int)$row['active'];
+        $rows[] = $row;
+    }
     success($rows);
 }
 

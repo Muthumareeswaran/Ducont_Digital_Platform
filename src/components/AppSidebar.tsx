@@ -14,6 +14,7 @@ import {
   Upload,
   Menu,
   Circle,
+  Wallet,
   ChevronDown,
   ChevronRight,
   type LucideProps,
@@ -50,7 +51,7 @@ type IconComponent = React.ComponentType<LucideProps>;
 const ICON_MAP: Record<string, IconComponent> = {
   LayoutDashboard, BarChart3, Building2, UserCircle, Users,
   BookOpen, FileSignature, Receipt, TrendingUp, FolderKanban,
-  PieChart, UserCog, Upload, Menu, Circle,
+  PieChart, UserCog, Upload, Menu, Circle, Wallet,
 };
 
 function getIcon(name: string): IconComponent {
@@ -91,12 +92,48 @@ function buildNavGroups(routePerms: Record<string, RoutePermission>): NavGroup[]
   }));
 }
 
+// ─── Finance Executive master screens (hardcoded — not in routePerms) ────────
+
+const FE_MASTER_ITEMS: NavItem[] = [
+  { title: "Company Master",  url: "/dashboard/finance/company",  icon: Building2  },
+  { title: "Customer Master", url: "/dashboard/finance/customer", icon: Users      },
+  { title: "Employee Master", url: "/dashboard/finance/employee", icon: UserCircle },
+  { title: "Menu Master",     url: "/dashboard/finance/menu",     icon: Menu       },
+];
+
+/** Merges FE master items into the existing Masters group (case-insensitive), or prepends a new one.
+ *  Also prepends an OVERVIEW group with a Dashboard link if not already present in routePerms. */
+function mergeFeGroups(navGroups: NavGroup[]): NavGroup[] {
+  // 1. Merge master items — remove any stale routePerms entries that FE_MASTER_ITEMS replaces
+  const feItemTitles = new Set(FE_MASTER_ITEMS.map((i) => i.title.toUpperCase()));
+  const idx = navGroups.findIndex((g) => g.label.toUpperCase().includes("MASTER"));
+  const withMasters = idx === -1
+    ? [{ label: "MASTERS", defaultOpen: true, items: FE_MASTER_ITEMS }, ...navGroups]
+    : navGroups.map((g, i) =>
+        i === idx
+          ? { ...g, items: [...g.items.filter((item) => !feItemTitles.has(item.title.toUpperCase())), ...FE_MASTER_ITEMS] }
+          : g
+      );
+
+  // 2. Prepend Dashboard link if routePerms didn't include it
+  const hasDashboard = withMasters.some((g) => g.items.some((item) => item.url === "/dashboard"));
+  if (hasDashboard) return withMasters;
+  return [
+    { label: "OVERVIEW", defaultOpen: true, items: [{ title: "Dashboard", url: "/dashboard", icon: LayoutDashboard }] },
+    ...withMasters,
+  ];
+}
+
 // ─── Mobile: icon-only fixed sidebar ─────────────────────────────────────────
 
 function MobileSidebar() {
-  const { routePerms } = useApp();
-  const navGroups = useMemo(() => buildNavGroups(routePerms), [routePerms]);
-  const allItems  = navGroups.flatMap((g) => g.items);
+  const { routePerms, activeDesignation } = useApp();
+  const isFinanceExecutive = activeDesignation === 'Finance Executive';
+  const navGroups = useMemo(() => {
+    const base = buildNavGroups(routePerms);
+    return isFinanceExecutive ? mergeFeGroups(base) : base;
+  }, [routePerms, isFinanceExecutive]);
+  const allItems = useMemo(() => navGroups.flatMap((g) => g.items), [navGroups]);
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -204,8 +241,12 @@ function DesktopNavGroup({ group, collapsed }: { group: NavGroup; collapsed: boo
 function DesktopSidebar() {
   const { state } = useSidebar();
   const { currentUser, activeDesignation, activeRole, routePerms } = useApp();
+  const isFinanceExecutive = activeDesignation === 'Finance Executive';
   const collapsed   = state === "collapsed";
-  const navGroups   = useMemo(() => buildNavGroups(routePerms), [routePerms]);
+  const navGroups   = useMemo(() => {
+    const base = buildNavGroups(routePerms);
+    return isFinanceExecutive ? mergeFeGroups(base) : base;
+  }, [routePerms, isFinanceExecutive]);
 
   const initials = (currentUser?.full_name ?? "U")
     .split(" ")

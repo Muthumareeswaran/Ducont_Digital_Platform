@@ -7,15 +7,16 @@ import { useApp } from "@/contexts/AppContext";
 
 const DashboardLayout = () => {
   const isMobile = useIsMobile();
-  const { isLoggedIn, activeRegionId, getPermissions } = useApp();
+  const { isLoggedIn, activeRegionId, role, getPermissions } = useApp();
   const location = useLocation();
 
   if (!isLoggedIn) {
     return <Navigate to="/" state={{ from: location }} replace />;
   }
 
-  // Region not yet selected → send to picker before any dashboard screen
-  if (!activeRegionId) {
+  // Management has no locked region — skip context selection entirely
+  // null means no region chosen yet; '' means "all regions" (Finance Manager) — both skip the guard differently
+  if (activeRegionId === null && role !== 'management') {
     return <Navigate to="/select-context" replace />;
   }
 

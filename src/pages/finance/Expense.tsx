@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Search, Download, Pencil, Trash2, Upload, FileSpreadsheet } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, Upload, FileSpreadsheet } from "lucide-react";
+import { ExportDropdown } from "@/components/ExportDropdown";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -9,10 +10,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { expensesApi, companiesApi, customersApi, revCodesApi, type Expense } from "@/lib/api";
+import { expensesApi, companiesApi, customersApi, employeesApi, revCodesApi, type Expense, type RevCode } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useApp } from "@/contexts/AppContext";
-import { exportToExcel, downloadTemplateWithDropdowns, parseExcelFile } from "@/lib/exportUtils";
+import { exportToExcel, exportToPDF, downloadTemplateWithDropdowns, parseExcelFile } from "@/lib/exportUtils";
 import { useLookups } from "@/hooks/useLookups";
 
 const fmt = (n: number) =>
@@ -28,6 +29,7 @@ type FormState = {
   company_id: number;
   rev_code_id: number;
   customer_id: number | null;
+  employee_id: number | null;
   amount: number;
   exp_date: string;
   region: string;
@@ -38,20 +40,31 @@ const emptyForm = (): FormState => ({
   company_id: 0,
   rev_code_id: 0,
   customer_id: null,
+  employee_id: null,
   amount: 0,
   exp_date: new Date().toISOString().slice(0, 10),
   region: "",
   status: "Pending",
 });
 
+function isEmployeeCode(code: RevCode | undefined): boolean {
+  if (!code) return false;
+  return /manpower|employee|salary/i.test(`${code.category} ${code.description} ${code.cost_type}`);
+}
+
 export default function Expense() {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { activeRegionId, currentUser } = useApp();
+  const { activeRegionId, activeCompanyId, activeDesignation, currentUser, getPermissions } = useApp();
+  const perm = getPermissions("/dashboard/finance/expense");
   const fileRef = useRef<HTMLInputElement>(null);
+  const isFinanceManager   = activeDesignation === 'Finance Manager';
+  const isFinanceExecutive = activeDesignation === 'Finance Executive';
+  const companyFilter      = isFinanceExecutive ? (activeCompanyId ?? 0) : 0;
 
   const [search, setSearch]             = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [regionFilter, setRegionFilter] = useState('');
   const [dialog, setDialog]             = useState<"add" | "edit" | null>(null);
   const [form, setForm]                 = useState<FormState>(emptyForm());
   const [editId, setEditId]             = useState<number | null>(null);
@@ -59,20 +72,21 @@ export default function Expense() {
   const [importing, setImporting]       = useState(false);
 
   const lookups   = useLookups();
-  const region    = activeRegionId ?? '';
+  const region    = isFinanceManager ? regionFilter : (activeRegionId ?? '');
   const apiStatus = statusFilter === "all" ? "" : statusFilter;
 
   const { data: expenses = [], isLoading } = useQuery({
-    queryKey: ["expenses", search, apiStatus, region, currentUser?.id],
-    queryFn: () => expensesApi.list(search, apiStatus, region, currentUser?.id ?? 0),
+    queryKey: ["expenses", search, apiStatus, region, currentUser?.id, activeCompanyId],
+    queryFn: () => expensesApi.list(search, apiStatus, region, currentUser?.id ?? 0, activeCompanyId ?? 0),
   });
 
-  const { data: companies = [] } = useQuery({ queryKey: ["companies", region, currentUser?.id],  queryFn: () => companiesApi.list('', region, currentUser?.id ?? 0) });
-  const { data: customers = [] } = useQuery({ queryKey: ["customers", region],  queryFn: () => customersApi.list('', region) });
-  const { data: revCodes  = [] } = useQuery({ queryKey: ["rev_codes", "expense"], queryFn: () => revCodesApi.list("", "expense") });
+  const { data: companies = [] } = useQuery({ queryKey: ["companies", region, currentUser?.id, companyFilter],  queryFn: () => companiesApi.list('', region, currentUser?.id ?? 0, companyFilter) });
+  const { data: customers = [] } = useQuery({ queryKey: ["customers", region, companyFilter],  queryFn: () => customersApi.list('', region, companyFilter) });
+  const { data: revCodes  = [] } = useQuery({ queryKey: ["rev_codes", "expense", companyFilter], queryFn: () => revCodesApi.list("", "expense", companyFilter) });
+  const { data: employees = [] } = useQuery({ queryKey: ["employees", region, companyFilter],   queryFn: () => employeesApi.list('', region, 0, companyFilter) });
 
   const createMut = useMutation({
-    mutationFn: (data: FormState) => expensesApi.create(data),
+    mutationFn: (data: FormState) => expensesApi.create({ ...data, created_by: currentUser?.id, created_by_name: currentUser?.full_name }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["expenses"] }); closeDialog(); toast({ title: "Expense added" }); },
     onError:   (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
@@ -96,7 +110,7 @@ export default function Expense() {
   }
   function openEdit(e: Expense) {
     setForm({ company_id: e.company_id, rev_code_id: e.rev_code_id, customer_id: e.customer_id,
-              amount: e.amount, exp_date: e.exp_date, region: e.region ?? "", status: e.status });
+              employee_id: e.employee_id, amount: e.amount, exp_date: e.exp_date, region: e.region ?? "", status: e.status });
     setEditId(e.id);
     setDialog("edit");
   }
@@ -122,20 +136,19 @@ export default function Expense() {
   ]);
 
   // ── Export ────────────────────────────────────────────────────
-  const handleExport = () => {
-    const rows = expenses.map(e => ({
-      "Exp ID":       e.exp_id,
-      "Company":      e.company_name ?? "",
-      "Expense Code": e.expense_code ?? "",
-      "Category":     e.category ?? "",
-      "Customer":     e.customer_name ?? "",
-      "Region":       e.region,
-      "Date":         e.exp_date,
-      "Amount":       e.amount,
-      "Status":       e.status,
-    }));
-    exportToExcel(`expenses_${region || "all"}_${new Date().toISOString().slice(0,10)}.xlsx`, rows);
-  };
+  const buildExpenseRows = () => expenses.map(e => ({
+    "Exp ID":       e.exp_id,
+    "Company":      e.company_name ?? "",
+    "Expense Code": e.expense_code ?? "",
+    "Category":     e.category ?? "",
+    "Customer":     e.customer_name ?? "",
+    "Region":       e.region,
+    "Date":         e.exp_date,
+    "Amount":       e.amount,
+    "Status":       e.status,
+  }));
+  const handleExportExcel = () => exportToExcel(`expenses_${region || "all"}_${new Date().toISOString().slice(0,10)}.xlsx`, buildExpenseRows());
+  const handleExportPDF   = () => exportToPDF(`expenses_${region || "all"}_${new Date().toISOString().slice(0,10)}.pdf`, "Expenses", buildExpenseRows(), region ? `Region: ${region}` : undefined);
 
   // ── Import ─────────────────────────────────────────────────────
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -194,6 +207,9 @@ export default function Expense() {
     }
   };
 
+  const selectedCode = revCodes.find(r => Number(r.id) === form.rev_code_id);
+  const empExpense   = isEmployeeCode(selectedCode);
+
   const totalAmount   = expenses.reduce((s, e) => s + Number(e.amount), 0);
   const totalPending  = expenses.filter(e => e.status === "Pending").reduce((s, e) => s + Number(e.amount), 0);
   const totalApproved = expenses.filter(e => e.status === "Approved" || e.status === "Paid").reduce((s, e) => s + Number(e.amount), 0);
@@ -208,14 +224,33 @@ export default function Expense() {
             Expenses linked to revenue/expense codes{region ? ` · ${region} region` : ""}
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-            <Upload className="w-4 h-4 mr-2" />Import
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleExport} disabled={expenses.length === 0}>
-            <Download className="w-4 h-4 mr-2" />Export
-          </Button>
-          <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />New Expense</Button>
+        <div className="flex items-center gap-2">
+          {isFinanceManager && (
+            <Select value={regionFilter || "_all"} onValueChange={(v) => setRegionFilter(v === "_all" ? "" : v)}>
+              <SelectTrigger className="h-8 w-36 text-xs">
+                <SelectValue placeholder="All Regions" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="_all">All Regions</SelectItem>
+                {["ME", "IND", "USA", "APAC"].map(r => (
+                  <SelectItem key={r} value={r}>{r}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {perm.can_create && (
+            <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+              <Upload className="w-4 h-4 mr-2" />Import
+            </Button>
+          )}
+          <ExportDropdown
+            onExcel={handleExportExcel}
+            onPDF={handleExportPDF}
+            disabled={expenses.length === 0}
+          />
+          {perm.can_create && (
+            <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />New Expense</Button>
+          )}
         </div>
       </div>
 
@@ -253,7 +288,7 @@ export default function Expense() {
                   <TableHead>Company</TableHead>
                   <TableHead>Expense Code</TableHead>
                   <TableHead>Category</TableHead>
-                  <TableHead>Customer</TableHead>
+                  <TableHead>Customer / Employee</TableHead>
                   <TableHead>Region</TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead className="text-right">Amount</TableHead>
@@ -270,17 +305,21 @@ export default function Expense() {
                     <TableCell>{exp.company_name}</TableCell>
                     <TableCell><Badge variant="outline">{exp.expense_code}</Badge></TableCell>
                     <TableCell><Badge variant="secondary">{exp.category}</Badge></TableCell>
-                    <TableCell>{exp.customer_name ?? "—"}</TableCell>
+                    <TableCell>{exp.employee_name ?? exp.customer_name ?? "—"}</TableCell>
                     <TableCell>{exp.region || "—"}</TableCell>
                     <TableCell>{exp.exp_date}</TableCell>
                     <TableCell className="text-right font-medium tabular-nums">{fmt(Number(exp.amount))}</TableCell>
                     <TableCell><Badge className={statusColor(exp.status)}>{exp.status}</Badge></TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(exp)}><Pencil className="w-4 h-4" /></Button>
-                        <Button variant="ghost" size="icon" onClick={() => { if (confirm("Delete this expense?")) deleteMut.mutate(exp.id); }}>
-                          <Trash2 className="w-4 h-4 text-destructive" />
-                        </Button>
+                        {perm.can_update && (
+                          <Button variant="ghost" size="icon" onClick={() => openEdit(exp)}><Pencil className="w-4 h-4" /></Button>
+                        )}
+                        {perm.can_delete && (
+                          <Button variant="ghost" size="icon" onClick={() => { if (confirm("Delete this expense?")) deleteMut.mutate(exp.id); }}>
+                            <Trash2 className="w-4 h-4 text-destructive" />
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -347,7 +386,7 @@ export default function Expense() {
               <Label>Expense Code *</Label>
               <Select
                 value={form.rev_code_id ? String(form.rev_code_id) : undefined}
-                onValueChange={v => setForm(f => ({ ...f, rev_code_id: Number(v) }))}
+                onValueChange={v => setForm(f => ({ ...f, rev_code_id: Number(v), customer_id: null, employee_id: null }))}
               >
                 <SelectTrigger><SelectValue placeholder="Select code" /></SelectTrigger>
                 <SelectContent>
@@ -357,17 +396,37 @@ export default function Expense() {
             </div>
 
             <div className="space-y-1">
-              <Label>Customer</Label>
-              <Select
-                value={form.customer_id ? String(form.customer_id) : "none"}
-                onValueChange={v => setForm(f => ({ ...f, customer_id: v === "none" ? null : Number(v) }))}
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">None</SelectItem>
-                  {customers.map(c => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              {empExpense ? (
+                <>
+                  <Label>Employee *</Label>
+                  <Select
+                    value={form.employee_id ? String(form.employee_id) : "none"}
+                    onValueChange={v => setForm(f => ({ ...f, employee_id: v === "none" ? null : Number(v), customer_id: null }))}
+                  >
+                    <SelectTrigger><SelectValue placeholder="Select employee" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      {employees.filter(e => Number(e.active) === 1).map(e => (
+                        <SelectItem key={e.id} value={String(e.id)}>{e.emp_code} — {e.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </>
+              ) : (
+                <>
+                  <Label>Customer</Label>
+                  <Select
+                    value={form.customer_id ? String(form.customer_id) : "none"}
+                    onValueChange={v => setForm(f => ({ ...f, customer_id: v === "none" ? null : Number(v), employee_id: null }))}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      {customers.map(c => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </>
+              )}
             </div>
 
             <div className="space-y-1">

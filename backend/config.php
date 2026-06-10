@@ -2,6 +2,12 @@
 // Buffer all output so PHP warnings/notices never corrupt the JSON response
 ob_start();
 
+define('SMTP_HOST', 'smtp.gmail.com');
+define('SMTP_PORT', 587);
+define('SMTP_USER', 'maduraipk23@gmail.com');
+define('SMTP_PASS', 'ujbdnqrfctkcgclk');
+define('SMTP_FROM_NAME', 'Ducont Digital Platform');
+
 // Catch fatal errors and return them as JSON instead of HTML
 register_shutdown_function(function () {
     $err = error_get_last();

@@ -24,6 +24,10 @@ switch ($module) {
     case 'expenses':        require __DIR__ . '/modules/expenses.php';     break;
     case 'lookup':          require __DIR__ . '/modules/lookup.php';       break;
     case 'management_dashboard': require __DIR__ . '/modules/management_dashboard.php'; break;
+    case 'management_pl':        require __DIR__ . '/modules/management_pl.php';        break;
+    case 'hr_dashboard':         require __DIR__ . '/modules/hr_dashboard.php';         break;
+    case 'finance_executive':    require __DIR__ . '/modules/finance_executive.php';    break;
+    case 'email_report':         require __DIR__ . '/modules/email_report.php';         break;
     default:
         error("Unknown module: '$module'", 404);
 }

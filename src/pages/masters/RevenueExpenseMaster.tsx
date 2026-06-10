@@ -39,7 +39,13 @@ const emptyForm = (type: "revenue" | "expense"): CodeForm => ({
 export default function RevenueExpenseMaster() {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const { activeRegionId } = useApp();
+  const { activeRegionId, getPermissions, activeDesignation, activeCompanyId } = useApp();
+  const isFinanceExecutive = activeDesignation === 'Finance Executive';
+  const companyFilter = isFinanceExecutive ? (activeCompanyId ?? 0) : 0;
+  const basePerm = getPermissions("/dashboard/masters/revenue-expense");
+  const perm = isFinanceExecutive
+    ? { can_read: true, can_create: true, can_update: true, can_delete: true }
+    : basePerm;
 
   const [search, setSearch]     = useState("");
   const [open, setOpen]         = useState(false);
@@ -48,12 +54,12 @@ export default function RevenueExpenseMaster() {
   const [form, setForm]         = useState<CodeForm>(emptyForm("revenue"));
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["rev_codes", search],
-    queryFn: () => revCodesApi.list(search),
+    queryKey: ["rev_codes", search, companyFilter],
+    queryFn: () => revCodesApi.list(search, '', companyFilter),
   });
 
-  const { data: employees = [] } = useQuery({ queryKey: ["employees", activeRegionId], queryFn: () => employeesApi.list('', undefined, activeRegionId ?? '') });
-  const { data: companies  = [] } = useQuery({ queryKey: ["companies", activeRegionId], queryFn: () => companiesApi.list('', activeRegionId ?? '') });
+  const { data: employees = [] } = useQuery({ queryKey: ["employees", activeRegionId, companyFilter], queryFn: () => employeesApi.list('', activeRegionId ?? '', 0, companyFilter) });
+  const { data: companies  = [] } = useQuery({ queryKey: ["companies", activeRegionId, companyFilter], queryFn: () => companiesApi.list('', activeRegionId ?? '', 0, companyFilter) });
 
   const revenue = data.filter(d => d.type === "revenue");
   const expense = data.filter(d => d.type === "expense");
@@ -89,8 +95,11 @@ export default function RevenueExpenseMaster() {
   };
 
   const handleSave = () => {
-    if (!form.description) {
+    if (!form.description.trim()) {
       toast({ title: "Description is required", variant: "destructive" }); return;
+    }
+    if (!form.category) {
+      toast({ title: "Category is required", variant: "destructive" }); return;
     }
     if (editing) updateMut.mutate({ id: editing.id, d: form });
     else createMut.mutate(form);
@@ -119,11 +128,15 @@ export default function RevenueExpenseMaster() {
         </TableCell>
         <TableCell className="text-right">
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="icon" onClick={() => openEdit(r)}><Pencil className="w-4 h-4" /></Button>
-            <Button variant="ghost" size="icon" className="text-destructive"
-              onClick={() => { if (confirm("Delete this code?")) deleteMut.mutate(r.id); }}>
-              <Trash2 className="w-4 h-4" />
-            </Button>
+            {perm.can_update && (
+              <Button variant="ghost" size="icon" onClick={() => openEdit(r)}><Pencil className="w-4 h-4" /></Button>
+            )}
+            {perm.can_delete && (
+              <Button variant="ghost" size="icon" className="text-destructive"
+                onClick={() => { if (confirm("Delete this code?")) deleteMut.mutate(r.id); }}>
+                <Trash2 className="w-4 h-4" />
+              </Button>
+            )}
           </div>
         </TableCell>
       </TableRow>
@@ -136,9 +149,11 @@ export default function RevenueExpenseMaster() {
           <h1 className="text-2xl font-bold">Revenue & Expense Master</h1>
           <p className="text-muted-foreground text-sm">Manage P&L line item codes for reporting</p>
         </div>
-        <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}>
-          <Upload className="w-4 h-4 mr-2" />Mass Upload
-        </Button>
+        {perm.can_create && (
+          <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}>
+            <Upload className="w-4 h-4 mr-2" />Mass Upload
+          </Button>
+        )}
       </div>
 
       {/* KPIs */}
@@ -169,9 +184,11 @@ export default function RevenueExpenseMaster() {
               <Card>
                 <CardHeader className="pb-3 flex flex-row items-center justify-between">
                   <CardTitle className="text-base capitalize">{tab} Codes</CardTitle>
-                  <Button size="sm" onClick={() => openAdd(tab)}>
-                    <Plus className="w-4 h-4 mr-2" />Add {tab === "revenue" ? "Revenue" : "Expense"} Code
-                  </Button>
+                  {perm.can_create && (
+                    <Button size="sm" onClick={() => openAdd(tab)}>
+                      <Plus className="w-4 h-4 mr-2" />Add {tab === "revenue" ? "Revenue" : "Expense"} Code
+                    </Button>
+                  )}
                 </CardHeader>
                 <CardContent className="p-0">
                   <Table>
@@ -214,9 +231,9 @@ export default function RevenueExpenseMaster() {
             </div>
 
             <div className="space-y-1">
-              <Label>Category</Label>
+              <Label>Category *</Label>
               <Select
-                value={form.category || undefined}
+                value={form.category !== "" ? form.category : undefined}
                 onValueChange={v => setForm(f => ({ ...f, category: v }))}
               >
                 <SelectTrigger><SelectValue placeholder="Select category" /></SelectTrigger>

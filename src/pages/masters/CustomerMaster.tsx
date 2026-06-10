@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search, Upload, Eye, Download, Globe } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Upload, Eye, Globe } from "lucide-react";
 import MassUploadModal from "@/components/MassUploadModal";
-import * as XLSX from "xlsx";
+import { ExportDropdown } from "@/components/ExportDropdown";
+import { exportToExcel, exportToPDF } from "@/lib/exportUtils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -14,15 +15,22 @@ import { Label } from "@/components/ui/label";
 import { customersApi, companiesApi, type Customer } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
 import { useLookups } from "@/hooks/useLookups";
+import { useToast } from "@/hooks/use-toast";
 
 type FormData = Omit<Customer, "id" | "company_name">;
 
 const emptyForm: FormData = { code: "", name: "", company_id: null, industry: "", country: "", region: "", active: 1 };
 
-export default function CustomerMaster() {
+export default function CustomerMaster({ readOnly = false, fullAccess = false }: { readOnly?: boolean; fullAccess?: boolean }) {
   const qc = useQueryClient();
-  const { activeRegionId, getPermissions } = useApp();
-  const perm = getPermissions("/dashboard/masters/customer");
+  const { toast } = useToast();
+  const { activeRegionId, getPermissions, activeDesignation, activeCompanyId } = useApp();
+  const isFinanceExecutive = activeDesignation === 'Finance Executive';
+  const companyFilter = isFinanceExecutive ? (activeCompanyId ?? 0) : 0;
+  const basePerm = getPermissions("/dashboard/masters/customer");
+  const perm = fullAccess
+    ? { can_read: true, can_create: true, can_update: true, can_delete: true }
+    : basePerm;
   const lookups = useLookups();
   const [search, setSearch] = useState("");
   const [filterCompany, setFilterCompany] = useState<number | "all">("all");
@@ -32,30 +40,33 @@ export default function CustomerMaster() {
   const [form, setForm] = useState<FormData>(emptyForm);
 
   const { data: allCompanies = [] } = useQuery({
-    queryKey: ["companies", activeRegionId],
-    queryFn: () => companiesApi.list("", activeRegionId ?? ""),
+    queryKey: ["companies", activeRegionId, companyFilter],
+    queryFn: () => companiesApi.list("", activeRegionId ?? "", 0, companyFilter),
   });
 
   const { data = [], isLoading } = useQuery({
-    queryKey: ["customers", search, activeRegionId],
-    queryFn: () => customersApi.list(search, activeRegionId ?? ''),
+    queryKey: ["customers", search, activeRegionId, companyFilter],
+    queryFn: () => customersApi.list(search, activeRegionId ?? '', companyFilter),
   });
 
   const filtered = filterCompany === "all" ? data : data.filter((c) => Number(c.company_id) === filterCompany);
 
   const createMutation = useMutation({
     mutationFn: (d: FormData) => customersApi.create(d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["customers"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["customers"] }); setOpen(false); toast({ title: "Customer created successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to create customer", description: e.message, variant: "destructive" }),
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, d }: { id: number; d: Partial<Customer> }) => customersApi.update(id, d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["customers"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["customers"] }); setOpen(false); toast({ title: "Customer updated successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to update customer", description: e.message, variant: "destructive" }),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => customersApi.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["customers"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["customers"] }); toast({ title: "Customer deleted" }); },
+    onError: (e: Error) => toast({ title: "Failed to delete customer", description: e.message, variant: "destructive" }),
   });
 
   useEffect(() => { setFilterCompany("all"); }, [activeRegionId]);
@@ -97,27 +108,25 @@ export default function CustomerMaster() {
         </div>
         <div className="flex gap-2">
           {perm.can_read && filtered.length > 0 && (
-            <Button size="sm" variant="outline" onClick={() => {
-              const ws = XLSX.utils.json_to_sheet(filtered.map(({ id: _id, ...r }) => r));
-              const wb = XLSX.utils.book_new();
-              XLSX.utils.book_append_sheet(wb, ws, "Customers");
-              XLSX.writeFile(wb, "customers_export.xlsx");
-            }}><Download className="w-4 h-4 mr-2" />Export</Button>
+            <ExportDropdown
+              onExcel={() => exportToExcel("customers_export.xlsx", filtered.map(({ id: _id, ...r }) => r))}
+              onPDF={() => exportToPDF("customers_export.pdf", "Customer Master", filtered.map(({ id: _id, ...r }) => r))}
+            />
           )}
-          {perm.can_create && (
+          {perm.can_create && !readOnly && (
             <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
           )}
-          {perm.can_create && (
+          {perm.can_create && !readOnly && (
             <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />Add Customer</Button>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-5 gap-4">
+      <div className="grid grid-cols-4 gap-4">
         <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Total Customers</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.length}</p></CardContent></Card>
-        {["ME", "IND", "USA", "APAC"].map((r) => (
-          <Card key={r}><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">{r}</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.filter((c) => c.region === r).length}</p></CardContent></Card>
-        ))}
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Companies</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{new Set(data.map((c) => c.company_id).filter(Boolean)).size}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Active</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{data.filter((c) => c.active).length}</p></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Industries</CardTitle></CardHeader><CardContent><p className="text-2xl font-bold">{new Set(data.map((c) => c.industry).filter(Boolean)).size}</p></CardContent></Card>
       </div>
 
       <Card>
@@ -125,13 +134,15 @@ export default function CustomerMaster() {
           <div className="flex items-center gap-3">
             <Search className="w-4 h-4 text-muted-foreground" />
             <Input placeholder="Search by name, code or industry..." value={search} onChange={(e) => setSearch(e.target.value)} className="max-w-sm" />
-            <Select value={filterCompany === "all" ? "all" : String(filterCompany)} onValueChange={(v) => setFilterCompany(v === "all" ? "all" : +v)}>
-              <SelectTrigger className="w-44"><SelectValue placeholder="All Companies" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Companies</SelectItem>
-                {allCompanies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            {!isFinanceExecutive && (
+              <Select value={filterCompany === "all" ? "all" : String(filterCompany)} onValueChange={(v) => setFilterCompany(v === "all" ? "all" : +v)}>
+                <SelectTrigger className="w-44"><SelectValue placeholder="All Companies" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Companies</SelectItem>
+                  {allCompanies.map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -151,7 +162,14 @@ export default function CustomerMaster() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filtered.map((c) => (
+                {filtered.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">
+                      <p className="font-medium">No customers found</p>
+                      <p className="text-xs mt-1">Add a customer to get started</p>
+                    </TableCell>
+                  </TableRow>
+                ) : filtered.map((c) => (
                   <TableRow key={c.id}>
                     <TableCell className="font-mono text-sm">{c.code}</TableCell>
                     <TableCell className="font-medium">{c.name}</TableCell>
@@ -165,10 +183,10 @@ export default function CustomerMaster() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
-                        {perm.can_update && (
+                        {perm.can_update && !readOnly && (
                           <Button variant="ghost" size="icon" onClick={() => openEdit(c)}><Pencil className="w-4 h-4" /></Button>
                         )}
-                        {perm.can_delete && (
+                        {perm.can_delete && !readOnly && (
                           <Button variant="ghost" size="icon" className="text-destructive" onClick={() => { if (confirm("Delete this customer?")) deleteMutation.mutate(c.id); }}><Trash2 className="w-4 h-4" /></Button>
                         )}
                       </div>

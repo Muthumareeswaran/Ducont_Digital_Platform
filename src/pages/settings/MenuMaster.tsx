@@ -8,7 +8,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Menu, Save, ShieldAlert } from "lucide-react";
 
-import { useLookups } from "@/hooks/useLookups";
 
 type ColKey = "visible" | "can_create" | "can_read" | "can_update" | "can_delete";
 const COLUMNS: { key: ColKey; label: string }[] = [
@@ -77,11 +76,25 @@ function CheckboxToggle({
   );
 }
 
+// ─── Static role / designation options for Menu Master ───────────────────────
+const MENU_ROLES = ["finance", "management"] as const;
+const MENU_DESIGNATIONS: Record<string, string[]> = {
+  finance:    ["Finance Executive", "Finance Manager"],
+  management: [],
+};
+
 // ─── Main component ───────────────────────────────────────────────────────────
-export default function MenuMaster() {
-  const { getPermissions, activeRegionId } = useApp();
-  const lookups = useLookups();
-  const perm    = getPermissions("/dashboard/settings/menus");
+export default function MenuMaster({ readOnly = false, fullAccess = false }: { readOnly?: boolean; fullAccess?: boolean }) {
+  const { getPermissions, activeRegionId, activeRole, activeDesignation, activeCompanyId, activeCompanyName, availableCompanies } = useApp();
+  const isFinanceExecutive = activeRole === "finance" && activeDesignation === "Finance Executive";
+  const isFinanceManager   = activeRole === "finance" && activeDesignation === "Finance Manager";
+  // Both Finance designations and Management get company-scoped treatment
+  const isCompanyScopedUser = isFinanceExecutive || isFinanceManager || activeRole === "management";
+
+  const basePerm = getPermissions("/dashboard/settings/menus");
+  const perm = fullAccess
+    ? { can_read: true, can_create: true, can_update: true, can_delete: true }
+    : basePerm;
   const { toast } = useToast();
   const qc      = useQueryClient();
 
@@ -97,11 +110,23 @@ export default function MenuMaster() {
     queryFn: menuApi.matrix,
   });
 
-  const { data: companies = [] } = useQuery<Company[]>({
+  const { data: allCompanies = [] } = useQuery<Company[]>({
     queryKey: ["companies-all", activeRegionId],
     queryFn: () => companiesApi.list("", activeRegionId ?? ""),
     staleTime: 5 * 60 * 1000,
+    enabled: !isCompanyScopedUser, // company-scoped users don't need the full list
   });
+
+  // For Finance Executive: company is locked to activeCompanyId.
+  // For Finance Manager / Management: limit dropdown to their allocated companies.
+  // For Admin/HR: show all companies.
+  const companies: Company[] = isFinanceExecutive
+    ? [] // no dropdown needed — locked
+    : isFinanceManager || activeRole === "management"
+      ? availableCompanies.map(c => ({ id: c.id, code: c.code, name: c.name, region: c.region, transaction_currency: c.currency } as Company))
+      : allCompanies;
+
+  const visibleRoles = MENU_ROLES;
 
   const setAccess = useMutation({
     mutationFn: menuApi.setAccess,
@@ -123,14 +148,28 @@ export default function MenuMaster() {
     return data.menus.filter((m) => roleDesigMenuIds.has(m.id));
   }, [data, selectedRole, selectedDesig]);
 
+  // Lock company to activeCompanyId for Finance Executive
   useEffect(() => {
-    if (lookups.roles.length && !selectedRole) setSelectedRole(lookups.roles[0]);
-  }, [lookups.roles, selectedRole]);
+    if (isFinanceExecutive && activeCompanyId) {
+      setSelectedCompany(activeCompanyId);
+    }
+  }, [isFinanceExecutive, activeCompanyId]);
+
+  // For Finance Manager / Management: default to first available company if they have one
+  useEffect(() => {
+    if ((isFinanceManager || activeRole === "management") && companies.length > 0 && selectedCompany === 0) {
+      setSelectedCompany(companies[0].id);
+    }
+  }, [isFinanceManager, activeRole, companies, selectedCompany]);
 
   useEffect(() => {
-    const desigs = lookups.role_designations[selectedRole] ?? [];
+    if (visibleRoles.length && !selectedRole) setSelectedRole(visibleRoles[0]);
+  }, [visibleRoles, selectedRole]);
+
+  useEffect(() => {
+    const desigs = MENU_DESIGNATIONS[selectedRole] ?? [];
     setSelectedDesig(desigs[0] ?? "");
-  }, [selectedRole, lookups.role_designations]);
+  }, [selectedRole]);
 
   // Re-populate pending whenever role / desig / company / data changes
   useEffect(() => {
@@ -184,12 +223,9 @@ export default function MenuMaster() {
       );
       await qc.invalidateQueries({ queryKey: ["menu-matrix"] });
       setIsDirty(false);
-      const companyLabel = selectedCompany === 0
-        ? "All Companies"
-        : (companies.find(c => c.id === selectedCompany)?.name ?? `Company ${selectedCompany}`);
       toast({
         title: "Changes saved",
-        description: `Permissions updated for ${selectedDesig || selectedRole} — ${companyLabel}`,
+        description: `Permissions updated for ${selectedDesig || selectedRole} — ${selectedCompanyName}`,
       });
     } catch {
       toast({ title: "Save failed", variant: "destructive" });
@@ -207,9 +243,11 @@ export default function MenuMaster() {
     );
   }
 
-  const selectedCompanyName = selectedCompany === 0
-    ? "All Companies"
-    : (companies.find(c => c.id === selectedCompany)?.name ?? "");
+  const selectedCompanyName = isFinanceExecutive
+    ? (activeCompanyName || `Company ${activeCompanyId}`)
+    : selectedCompany === 0
+      ? "All Companies"
+      : (companies.find(c => c.id === selectedCompany)?.name ?? `Company ${selectedCompany}`);
 
   return (
     <div className="p-6 space-y-5">
@@ -223,12 +261,14 @@ export default function MenuMaster() {
           <div>
             <h1 className="text-xl font-bold text-foreground">Menu Master</h1>
             <p className="text-sm text-muted-foreground">
-              Configure screen visibility and permissions per company, role &amp; designation
+              {isCompanyScopedUser
+                ? `Configure screen visibility and permissions for ${selectedCompanyName}`
+                : "Configure screen visibility and permissions per company, role & designation"}
             </p>
           </div>
         </div>
 
-        {perm.can_update && (
+        {perm.can_update && !readOnly && (
           <button
             onClick={handleSave}
             disabled={!isDirty || isSaving}
@@ -246,11 +286,13 @@ export default function MenuMaster() {
         <div className="flex items-center justify-between mb-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-              Filter by Company, Role &amp; Designation
+              {isCompanyScopedUser ? "Filter by Role & Designation" : "Filter by Company, Role & Designation"}
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
               Changes take effect on the user's next login or role switch.
-              Company-specific settings override "All Companies" defaults.
+              {isCompanyScopedUser
+                ? ` Settings apply only to ${selectedCompanyName}.`
+                : ` Company-specific settings override "All Companies" defaults.`}
             </p>
           </div>
           {!isLoading && (
@@ -260,40 +302,55 @@ export default function MenuMaster() {
           )}
         </div>
         <div className="flex flex-wrap items-end gap-4">
-          {/* Company */}
-          <div className="space-y-1.5 min-w-[200px]">
-            <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Company</label>
-            <Select value={String(selectedCompany)} onValueChange={(v) => setSelectedCompany(Number(v))}>
-              <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="0">All Companies (default)</SelectItem>
-                {companies.map((c) => (
-                  <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {/* Role */}
+          {/* Company — hidden for Finance Executive (locked); limited for Finance Manager / Management */}
+          {isFinanceExecutive ? (
+            <div className="space-y-1.5 min-w-[200px]">
+              <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Company</label>
+              <div className="h-9 px-3 rounded-md border border-input bg-muted/50 flex items-center text-sm font-medium text-foreground">
+                {selectedCompanyName}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5 min-w-[200px]">
+              <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Company</label>
+              <Select value={String(selectedCompany)} onValueChange={(v) => setSelectedCompany(Number(v))}>
+                <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {!isCompanyScopedUser && <SelectItem value="0">All Companies (default)</SelectItem>}
+                  {companies.map((c) => (
+                    <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {/* Role — limited to finance + management for company-scoped users */}
           <div className="space-y-1.5 min-w-[160px]">
             <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Role</label>
             <Select value={selectedRole} onValueChange={setSelectedRole}>
               <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {lookups.roles.map((r) => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}
+                {visibleRoles.map((r) => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
-          {/* Designation */}
+          {/* Designation — disabled for Management (no designation) */}
           <div className="space-y-1.5 min-w-[190px]">
             <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Designation</label>
-            <Select value={selectedDesig} onValueChange={setSelectedDesig}>
-              <SelectTrigger className="h-9 text-sm w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {(lookups.role_designations[selectedRole] ?? []).map((d) => (
-                  <SelectItem key={d} value={d}>{d}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {selectedRole === "management" ? (
+              <div className="h-9 px-3 rounded-md border border-input bg-muted/30 flex items-center text-sm text-muted-foreground cursor-not-allowed select-none">
+                Not applicable
+              </div>
+            ) : (
+              <Select value={selectedDesig} onValueChange={setSelectedDesig}>
+                <SelectTrigger className="h-9 text-sm w-full"><SelectValue placeholder="Select designation" /></SelectTrigger>
+                <SelectContent>
+                  {(MENU_DESIGNATIONS[selectedRole] ?? []).map((d) => (
+                    <SelectItem key={d} value={d}>{d}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </div>
         </div>
 
@@ -304,7 +361,7 @@ export default function MenuMaster() {
             <Badge variant="outline" className="text-xs">{selectedCompanyName}</Badge>
             <span>·</span>
             <Badge variant="outline" className="text-xs capitalize">{selectedRole}</Badge>
-            {selectedDesig && <>
+            {selectedDesig && selectedRole !== "management" && <>
               <span>·</span>
               <Badge variant="outline" className="text-xs">{selectedDesig}</Badge>
             </>}
@@ -329,7 +386,14 @@ export default function MenuMaster() {
               </tr>
             </thead>
             <tbody>
-              {filteredMenus.map((menu: MenuItem, idx: number) => {
+              {filteredMenus.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="text-center py-12 text-slate-400 text-sm">
+                    <p className="font-medium">No menu items found</p>
+                    <p className="text-xs mt-1">Select a role or designation to view menu access</p>
+                  </td>
+                </tr>
+              ) : filteredMenus.map((menu: MenuItem, idx: number) => {
                 const row     = pending[menu.id] ?? { can_read: false, can_create: false, can_update: false, can_delete: false };
                 const visible = row.can_read;
                 return (
@@ -350,7 +414,7 @@ export default function MenuMaster() {
                     {COLUMNS.map((col) => {
                       const db      = dbKey(col.key);
                       const checked = row[db];
-                      const disabled = !perm.can_update ||
+                      const disabled = readOnly || !perm.can_update ||
                         (col.key !== "visible" && col.key !== "can_read" && !row.can_read);
                       return (
                         <td key={col.key} className="px-4 py-3 text-center">

@@ -32,7 +32,10 @@ if ($method === 'GET') {
     $sql .= " ORDER BY region, code";
     $result = $db->query($sql);
     $rows = [];
-    while ($row = $result->fetch_assoc()) $rows[] = $row;
+    while ($row = $result->fetch_assoc()) {
+        $row['active'] = (int)$row['active'];
+        $rows[] = $row;
+    }
     success($rows);
 }
 
@@ -54,7 +57,9 @@ if ($method === 'POST') {
         $lob = $b['lob'] ?? '';
         $stmt->bind_param("sssssssi", $b['code'],$b['name'],$lob,$b['country'],$b['region'],$b['transaction_currency'],$b['reporting_currency'],$active);
         $stmt->execute();
-        success(['id' => $db->insert_id], 201);
+        $new_id = $db->insert_id;
+        $db->query("INSERT IGNORE INTO user_companies (user_id, company_id) SELECT id, $new_id FROM users WHERE active = 1");
+        success(['id' => $new_id], 201);
     } catch (mysqli_sql_exception $e) {
         $msg = match((int)$e->getCode()) {
             1062 => "This record already exists (duplicate code/email) — skipped.",

@@ -28,6 +28,13 @@ const fmt = (v: number): string => {
 const fmtPct = (v: number) => `${v >= 0 ? "+" : ""}${(v ?? 0).toFixed(1)}%`;
 
 const REGIONS = ["all", "ME", "IND", "USA", "APAC"];
+const REGION_LABELS: Record<string, string> = {
+  all:  "All Regions",
+  ME:   "Middle East",
+  IND:  "India",
+  USA:  "USA",
+  APAC: "Asia Pacific",
+};
 
 const REGION_COLOR: Record<string, string> = {
   ME: "bg-amber-100 text-amber-800 border-amber-200",
@@ -40,12 +47,13 @@ const ALL_LOBS = ["FSM", "Consulting", "Products", "Services"];
 const ALL_REGIONS_TABLE = ["ME", "IND", "USA", "APAC"];
 
 const EXP_COLORS: Record<string, string> = {
-  "Cost of Sales": "#8b5cf6",
-  "SG&A":          "#3b82f6",
-  "Revenue":       "#10b981",
-  "Other":         "#94a3b8",
+  "SG&A":           "#f97316",
+  "Manpower Cost":  "#8b5cf6",
+  "Cost of Sales":  "#10b981",
+  "Revenue":        "#3b82f6",
+  "Other":          "#94a3b8",
 };
-const FALLBACK_COLORS = ["#8b5cf6", "#3b82f6", "#f59e0b", "#10b981", "#ef4444", "#94a3b8"];
+const FALLBACK_COLORS = ["#f97316", "#8b5cf6", "#10b981", "#3b82f6", "#ef4444", "#94a3b8"];
 
 // ── KPI Card ──────────────────────────────────────────────────────────────────
 function KpiCard({
@@ -134,9 +142,17 @@ export default function ManagementDashboard() {
       const canvas = await html2canvas(el, {
         scale: 1.5, useCORS: true, backgroundColor: "#ffffff", logging: false,
         windowWidth: 1440,
-        onclone: (doc) => {
-          const clone = doc.getElementById("mgmt-dashboard-content");
-          if (clone) { clone.style.padding = "24px"; clone.style.background = "#fff"; }
+        onclone: (_doc, cloneEl) => {
+          cloneEl.style.padding = "24px";
+          cloneEl.style.background = "#fff";
+          // Hide all interactive filter controls and buttons
+          cloneEl.querySelectorAll<HTMLElement>('[data-html2canvas-ignore]').forEach(el => {
+            el.style.display = 'none';
+          });
+          // Hide any remaining select/button elements inside the banner
+          cloneEl.querySelectorAll<HTMLElement>('select, button').forEach(el => {
+            el.style.visibility = 'hidden';
+          });
         },
       });
       const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
@@ -205,7 +221,7 @@ export default function ManagementDashboard() {
     );
   }
 
-  const regionLabel = activeRegion === "all" ? "All Regions" : activeRegion;
+  const regionLabel = REGION_LABELS[activeRegion] ?? activeRegion;
 
   return (
     <div className="p-4 space-y-4" id="mgmt-dashboard-content">
@@ -220,22 +236,24 @@ export default function ManagementDashboard() {
             </p>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
-            {/* Region tabs */}
-            <div className="flex gap-1.5 flex-wrap">
-              {REGIONS.map((rg) => (
-                <button
-                  key={rg}
-                  data-html2canvas-ignore={rg !== activeRegion ? "true" : undefined}
-                  onClick={() => setActiveRegion(rg)}
-                  className={`px-3 py-1 rounded-full text-xs font-medium border transition-all ${
-                    activeRegion === rg
-                      ? "bg-white/15 text-white border-white/40"
-                      : "text-slate-400 border-white/20 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  {rg === "all" ? "All Regions" : rg}
-                </button>
-              ))}
+            {/* Region dropdown */}
+            <div className="relative" data-html2canvas-ignore="true">
+              <select
+                value={activeRegion}
+                onChange={(e) => setActiveRegion(e.target.value)}
+                className="appearance-none pl-3 pr-8 py-1.5 rounded-lg border border-white/20 bg-white/10 text-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-white/30 cursor-pointer backdrop-blur-sm"
+              >
+                {REGIONS.map((rg) => (
+                  <option key={rg} value={rg} className="bg-slate-800 text-white">
+                    {REGION_LABELS[rg] ?? rg}
+                  </option>
+                ))}
+              </select>
+              <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path d="M2 4L6 8L10 4" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" opacity="0.7" />
+                </svg>
+              </div>
             </div>
             {/* Big KPI numbers */}
             <div className="hidden md:flex items-center gap-4">
@@ -319,15 +337,15 @@ export default function ManagementDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
 
         {/* Revenue vs Expenses Trend */}
-        <Card className="border-border/60">
-          <CardHeader className="pb-2">
+        <Card className="border-border/60 flex flex-col h-[320px]">
+          <CardHeader className="pb-2 shrink-0">
             <CardTitle className="text-sm">Revenue vs Expenses Trend</CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex-1 min-h-0">
             {trend.length === 0 ? (
-              <div className="h-44 flex items-center justify-center text-muted-foreground text-sm">No data</div>
+              <div className="h-full flex items-center justify-center text-muted-foreground text-sm">No data</div>
             ) : (
-              <ResponsiveContainer width="100%" height={200}>
+              <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={trend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="mgRevGrad" x1="0" y1="0" x2="0" y2="1">
@@ -356,15 +374,15 @@ export default function ManagementDashboard() {
         </Card>
 
         {/* P&L by Company */}
-        <Card className="border-border/60">
-          <CardHeader className="pb-2">
+        <Card className="border-border/60 flex flex-col h-[320px]">
+          <CardHeader className="pb-2 shrink-0">
             <CardTitle className="text-sm">P&L by Company</CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex-1 min-h-0 overflow-y-auto pr-2">
             {compPL.length === 0 ? (
-              <div className="h-44 flex items-center justify-center text-muted-foreground text-sm">No data</div>
+              <div className="h-full flex items-center justify-center text-muted-foreground text-sm">No data</div>
             ) : (
-              <ResponsiveContainer width="100%" height={Math.max(180, compPL.length * 36)}>
+              <ResponsiveContainer width="100%" height={Math.max(240, compPL.length * 36)}>
                 <BarChart layout="vertical" data={compPL}
                   margin={{ top: 4, right: 60, left: 0, bottom: 4 }}>
                   <XAxis type="number" tick={{ fontSize: 10 }} axisLine={false} tickLine={false}

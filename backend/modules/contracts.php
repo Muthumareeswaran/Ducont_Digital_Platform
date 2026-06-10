@@ -19,6 +19,8 @@ if ($method === 'GET') {
         $sql .= " AND co.region = '$r'";
     }
     if ($uid) $sql .= " AND sc.company_id IN (SELECT company_id FROM user_companies WHERE user_id = $uid)";
+    $cid = (int)($_GET['company_id'] ?? 0);
+    if ($cid) $sql .= " AND sc.company_id = $cid";
     $sql .= " ORDER BY sc.start_date DESC";
     $result = $db->query($sql);
     $rows = [];

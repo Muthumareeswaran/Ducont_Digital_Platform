@@ -116,13 +116,46 @@ if ($method === 'GET' && ($action ?? '') === 'admin') {
 
 // ─── Finance Dashboard endpoint ───────────────────────────────────────────────
 if ($method === 'GET') {
-    $fy_year    = isset($_GET['fy_year']) ? (int)$_GET['fy_year'] : 2025;
     $region     = $_GET['region'] ?? '';
     $userId     = (int)($_GET['user_id'] ?? 0);
 
     $rClause  = $region ? " AND co.region = '"  . $db->real_escape_string($region) . "'" : '';
     $rSummary = $region ? " AND co.region = '"  . $db->real_escape_string($region) . "'" : '';
     $uClause  = $userId ? " AND co.id IN (SELECT company_id FROM user_companies WHERE user_id = $userId)" : '';
+    $cClause  = (isset($_GET['company_id']) && (int)$_GET['company_id'] > 0)
+                ? " AND co.id = " . (int)$_GET['company_id']
+                : '';
+
+    $fyParam = (int)($_GET['fy_year'] ?? 0);
+    if ($fyParam > 0) {
+        $fy_year = $fyParam;
+    } else {
+        // Auto-detect from the most recent transaction (invoice OR expense)
+        $inv_row = $db->query("SELECT MAX(i.invoice_date) AS latest
+            FROM invoices i JOIN companies co ON i.company_id = co.id
+            WHERE i.invoice_date IS NOT NULL AND i.invoice_date > '0000-00-00'$rClause$uClause$cClause")->fetch_assoc();
+        $exp_row_date = $db->query("SELECT MAX(e.exp_date) AS latest
+            FROM expenses e JOIN companies co ON e.company_id = co.id
+            WHERE e.exp_date IS NOT NULL AND e.exp_date > '0000-00-00'$rClause$uClause$cClause")->fetch_assoc();
+
+        $latest_inv = $inv_row['latest'] ?? null;
+        $latest_exp = $exp_row_date['latest'] ?? null;
+
+        // Take the more recent of the two dates
+        if ($latest_inv && $latest_exp) {
+            $latest = $latest_inv > $latest_exp ? $latest_inv : $latest_exp;
+        } else {
+            $latest = $latest_inv ?: ($latest_exp ?: null);
+        }
+
+        if ($latest) {
+            $latestYear  = (int)date('Y', strtotime($latest));
+            $latestMonth = (int)date('n', strtotime($latest));
+            $fy_year = $latestMonth >= 4 ? $latestYear : $latestYear - 1;
+        } else {
+            $fy_year = (int)date('n') >= 4 ? (int)date('Y') : (int)date('Y') - 1;
+        }
+    }
 
     // FY date range: Apr $fy_year → Mar ($fy_year+1)
     $fy_next   = $fy_year + 1;
@@ -133,14 +166,14 @@ if ($method === 'GET') {
     $rev_row = $db->query("SELECT COALESCE(SUM(i.amount), 0) AS total_revenue
         FROM invoices i
         JOIN companies co ON i.company_id = co.id
-        WHERE $fyInvoice$rClause$uClause")->fetch_assoc();
+        WHERE $fyInvoice$rClause$uClause$cClause")->fetch_assoc();
     $total_revenue = (float)($rev_row['total_revenue'] ?? 0);
 
     // KPI: Expenses from expenses table
     $exp_row = $db->query("SELECT COALESCE(SUM(e.amount), 0) AS total_expenses
         FROM expenses e
         JOIN companies co ON e.company_id = co.id
-        WHERE $fyExpense$rClause$uClause")->fetch_assoc();
+        WHERE $fyExpense$rClause$uClause$cClause")->fetch_assoc();
     $total_expenses = (float)($exp_row['total_expenses'] ?? 0);
 
     $total_nm = $total_revenue - $total_expenses;
@@ -149,14 +182,14 @@ if ($method === 'GET') {
     $hc_row = $db->query("SELECT COUNT(*) AS headcount
         FROM employees emp
         JOIN companies co ON emp.company_id = co.id
-        WHERE emp.active = 1$rClause$uClause")->fetch_assoc();
+        WHERE emp.active = 1$rClause$uClause$cClause")->fetch_assoc();
     $avg_headcount = (int)($hc_row['headcount'] ?? 0);
 
     // Active companies count
-    $companies_count = $db->query("SELECT COUNT(*) AS cnt FROM companies co WHERE co.active=1$rClause$uClause")->fetch_assoc()['cnt'];
+    $companies_count = $db->query("SELECT COUNT(*) AS cnt FROM companies co WHERE co.active=1$rClause$uClause$cClause")->fetch_assoc()['cnt'];
 
     // Active projects count
-    $projects_count = $db->query("SELECT COUNT(*) AS cnt FROM projects p JOIN companies co ON p.company_id = co.id WHERE p.status IN ('active','in_progress')$rClause$uClause")->fetch_assoc()['cnt'];
+    $projects_count = $db->query("SELECT COUNT(*) AS cnt FROM projects p JOIN companies co ON p.company_id = co.id WHERE p.status IN ('active','in_progress')$rClause$uClause$cClause")->fetch_assoc()['cnt'];
 
     // Business summary: revenue by lob + region from invoices
     $summary_result = $db->query("SELECT i.lob, co.region,
@@ -165,7 +198,7 @@ if ($method === 'GET') {
         SUM(i.amount) AS net_margin
         FROM invoices i
         JOIN companies co ON i.company_id = co.id
-        WHERE $fyInvoice$rSummary$uClause AND i.lob IS NOT NULL AND i.lob != ''
+        WHERE $fyInvoice$rSummary$uClause$cClause AND i.lob IS NOT NULL AND i.lob != ''
         GROUP BY i.lob, co.region
         ORDER BY i.lob, co.region");
     $summary = [];
@@ -177,34 +210,134 @@ if ($method === 'GET') {
         SUM(i.amount) AS gross_profit
         FROM invoices i
         JOIN companies co ON i.company_id = co.id
-        WHERE $fyInvoice$rClause$uClause AND i.lob IS NOT NULL AND i.lob != ''
+        WHERE $fyInvoice$rClause$uClause$cClause AND i.lob IS NOT NULL AND i.lob != ''
         GROUP BY MONTH(i.invoice_date), i.lob
         ORDER BY MONTH(i.invoice_date), i.lob");
     $trend = [];
     while ($row = $trend_result->fetch_assoc()) $trend[] = $row;
 
-    // Recent invoices
+    // Recent invoices — filtered by selected FY
     $invoices_result = $db->query("SELECT i.invoice_no, i.amount, i.currency, i.status, i.invoice_date, c.name AS customer_name
         FROM invoices i
         LEFT JOIN customers c ON i.customer_id = c.id
         JOIN companies co ON i.company_id = co.id
-        WHERE 1=1$rClause$uClause
-        ORDER BY i.invoice_date DESC LIMIT 5");
+        WHERE $fyInvoice$rClause$uClause$cClause
+        ORDER BY i.invoice_date DESC LIMIT 8");
     $recent_invoices = [];
     while ($row = $invoices_result->fetch_assoc()) $recent_invoices[] = $row;
 
+    // Expenses by category — filtered by selected FY
+    // GROUP BY 1 (positional) avoids MySQL strict-mode issues with expression grouping
+    $expcat_result = $db->query("
+        SELECT
+            CASE
+                WHEN rc.category    IS NOT NULL AND TRIM(rc.category)    != '' THEN TRIM(rc.category)
+                WHEN rc.description IS NOT NULL AND TRIM(rc.description) != '' THEN TRIM(rc.description)
+                ELSE 'Other'
+            END AS category,
+            SUM(e.amount) AS total_amount
+        FROM expenses e
+        JOIN companies co ON e.company_id = co.id
+        LEFT JOIN revenue_expense_codes rc ON e.rev_code_id = rc.id
+        WHERE $fyExpense$rClause$uClause$cClause
+        GROUP BY 1
+        ORDER BY 2 DESC
+        LIMIT 6
+    ");
+    $expenses_by_category = [];
+    if ($expcat_result) {
+        $expcat_total = 0;
+        $expcat_rows  = [];
+        while ($row = $expcat_result->fetch_assoc()) {
+            $expcat_rows[]  = $row;
+            $expcat_total  += (float)$row['total_amount'];
+        }
+        foreach ($expcat_rows as $row) {
+            $expenses_by_category[] = [
+                'category' => $row['category'],
+                'amount'   => (float)$row['total_amount'],
+                'pct'      => $expcat_total > 0 ? round((float)$row['total_amount'] / $expcat_total * 100) : 0,
+            ];
+        }
+    }
+
+    // Top 5 customers by revenue — filtered by selected FY
+    $topcust_result = $db->query("
+        SELECT cu.name AS customer_name,
+               SUM(i.amount) AS ytd_revenue,
+               COUNT(i.id)   AS invoice_count
+        FROM invoices i
+        JOIN companies co ON i.company_id = co.id
+        LEFT JOIN customers cu ON i.customer_id = cu.id
+        WHERE $fyInvoice$rClause$uClause$cClause
+          AND cu.name IS NOT NULL AND cu.name != ''
+        GROUP BY cu.name
+        ORDER BY ytd_revenue DESC
+        LIMIT 5
+    ");
+    $top_customers = [];
+    if ($topcust_result) {
+        while ($row = $topcust_result->fetch_assoc()) {
+            $top_customers[] = [
+                'customer_name' => $row['customer_name'],
+                'ytd_revenue'   => (float)$row['ytd_revenue'],
+                'invoice_count' => (int)$row['invoice_count'],
+            ];
+        }
+    }
+
+    // Company-level summary: revenue minus expenses per company
+    $fyInvSub = "((YEAR(invoice_date) = $fy_year AND MONTH(invoice_date) >= 4) OR (YEAR(invoice_date) = $fy_next AND MONTH(invoice_date) <= 3))";
+    $fyExpSub = "((YEAR(exp_date)     = $fy_year AND MONTH(exp_date)     >= 4) OR (YEAR(exp_date)     = $fy_next AND MONTH(exp_date)     <= 3))";
+    $company_result = $db->query("
+        SELECT co.id AS company_id, co.name AS company_name,
+               COALESCE(co.code, '') AS company_code,
+               COALESCE(inv.total_revenue,  0)                                    AS revenue,
+               COALESCE(inv.total_revenue,  0) - COALESCE(exp.total_expenses, 0) AS net_margin
+        FROM companies co
+        LEFT JOIN (
+            SELECT company_id, SUM(amount) AS total_revenue
+            FROM invoices
+            WHERE $fyInvSub AND invoice_date IS NOT NULL AND invoice_date > '0000-00-00'
+            GROUP BY company_id
+        ) inv ON inv.company_id = co.id
+        LEFT JOIN (
+            SELECT company_id, SUM(amount) AS total_expenses
+            FROM expenses
+            WHERE $fyExpSub
+            GROUP BY company_id
+        ) exp ON exp.company_id = co.id
+        WHERE co.active = 1$rClause$uClause$cClause
+        ORDER BY net_margin DESC
+    ");
+    $company_summary = [];
+    while ($row = $company_result->fetch_assoc()) {
+        $company_summary[] = [
+            'company_id'   => (int)$row['company_id'],
+            'company_name' => $row['company_name'],
+            'company_code' => $row['company_code'],
+            'revenue'      => (float)$row['revenue'],
+            'net_margin'   => (float)$row['net_margin'],
+        ];
+    }
+
     success([
+        'fy_year' => $fy_year,
         'kpi' => [
             'total_revenue'   => round($total_revenue, 2),
+            'total_expenses'  => round($total_expenses, 2),
             'total_gp'        => round($total_nm, 2),
             'total_nm'        => round($total_nm, 2),
             'avg_headcount'   => $avg_headcount,
             'companies'       => (int)$companies_count,
             'active_projects' => (int)$projects_count,
         ],
-        'business_summary' => $summary,
-        'revenue_trend'    => $trend,
-        'recent_invoices'  => $recent_invoices,
+        'business_summary'      => $summary,
+        'revenue_trend'         => $trend,
+        'recent_invoices'       => $recent_invoices,
+        'expenses_by_category'  => $expenses_by_category,
+        'top_customers'         => $top_customers,
+        'company_summary'       => $company_summary,
     ]);
 }
 

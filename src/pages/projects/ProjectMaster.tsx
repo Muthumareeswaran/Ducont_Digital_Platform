@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Search, Upload, Download, Globe } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Upload, Globe } from "lucide-react";
 import MassUploadModal from "@/components/MassUploadModal";
-import * as XLSX from "xlsx";
+import { ExportDropdown } from "@/components/ExportDropdown";
+import { exportToExcel, exportToPDF } from "@/lib/exportUtils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { projectsApi, companiesApi, customersApi, type Project } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
 import { useLookups } from "@/hooks/useLookups";
+import { useToast } from "@/hooks/use-toast";
 
 const STATUSES = ["active", "on-hold", "completed", "cancelled"];
 
@@ -53,6 +55,7 @@ const fmt = (n: number, cur: string) =>
 
 export default function ProjectMaster() {
   const qc = useQueryClient();
+  const { toast } = useToast();
   const { activeRegionId, getPermissions, currentUser } = useApp();
   const lookups = useLookups();
   const perm = getPermissions("/dashboard/projects/master");
@@ -78,17 +81,20 @@ export default function ProjectMaster() {
 
   const createMutation = useMutation({
     mutationFn: (d: Omit<Project, "id" | "company_name" | "customer_name">) => projectsApi.create(d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["projects"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["projects"] }); setOpen(false); toast({ title: "Project created successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to create project", description: e.message, variant: "destructive" }),
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, d }: { id: number; d: Partial<Project> }) => projectsApi.update(id, d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["projects"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["projects"] }); setOpen(false); toast({ title: "Project updated successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to update project", description: e.message, variant: "destructive" }),
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => projectsApi.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["projects"] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["projects"] }); toast({ title: "Project deleted" }); },
+    onError: (e: Error) => toast({ title: "Failed to delete project", description: e.message, variant: "destructive" }),
   });
 
   useEffect(() => { setFilterCompany(undefined); }, [activeRegionId]);
@@ -130,12 +136,10 @@ export default function ProjectMaster() {
         </div>
         <div className="flex gap-2">
           {perm.can_read && filtered.length > 0 && (
-            <Button size="sm" variant="outline" onClick={() => {
-              const ws = XLSX.utils.json_to_sheet(filtered.map(({ id: _id, ...row }) => row));
-              const wb = XLSX.utils.book_new();
-              XLSX.utils.book_append_sheet(wb, ws, "Projects");
-              XLSX.writeFile(wb, "projects_export.xlsx");
-            }}><Download className="w-4 h-4 mr-2" />Export</Button>
+            <ExportDropdown
+              onExcel={() => exportToExcel("projects_export.xlsx", filtered.map(({ id: _id, ...row }) => row))}
+              onPDF={() => exportToPDF("projects_export.pdf", "Project Master", filtered.map(({ id: _id, ...row }) => row))}
+            />
           )}
           {perm.can_create && (
             <Button size="sm" variant="outline" onClick={() => setMassUpload(true)}>

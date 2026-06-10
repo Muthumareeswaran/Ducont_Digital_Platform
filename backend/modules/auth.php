@@ -53,9 +53,14 @@ function ensureRbacTables(mysqli $db): void {
             (11, 'Project Costing',    '/dashboard/projects/costing',        'BarChart3',       'Projects', 42),
             (12, 'Users & RBAC',       '/dashboard/settings/users',          'UserCog',         'Settings', 50),
             (13, 'Data Upload',        '/dashboard/settings/upload',         'Upload',          'Settings', 51),
-            (14, 'Menu Master',        '/dashboard/settings/menus',          'Menu',            'Settings', 52)
+            (14, 'Menu Master',        '/dashboard/settings/menus',          'Menu',            'Settings', 52),
+            (15, 'Expense',            '/dashboard/finance/expense',         'Wallet',          'Finance',  33)
         ");
     }
+
+    // Ensure Expense menu (ID 15) exists for incremental deployments
+    $db->query("INSERT IGNORE INTO menus (id, menu_name, route_path, icon_name, group_label, display_order)
+        VALUES (15, 'Expense', '/dashboard/finance/expense', 'Wallet', 'Finance', 33)");
 
     // ── Admin self-heal (role-scoped: only touches admin rows) ──────────────────
     $wrongRows  = $db->query(
@@ -92,17 +97,38 @@ function ensureRbacTables(mysqli $db): void {
         "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='finance'"
     )->fetch_assoc()['n'];
 
-    if ($financeCount === 0) {
-        $db->query("INSERT IGNORE INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
+    // Fire if no finance rows exist, or if Finance Manager still has wrong create/delete flags,
+    // or if the Expense menu (15) permission row is missing.
+    $wrongFinance  = $db->query(
+        "SELECT id FROM role_menu_access
+         WHERE role='finance' AND designation='Finance Manager'
+           AND (can_create=1 OR can_delete=1) LIMIT 1"
+    )->fetch_assoc();
+    $missingExpense = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access
+         WHERE role='finance' AND designation='Finance Manager' AND menu_id=15"
+    )->fetch_assoc()['n'];
+    // Detect stale rows: empty-designation finance rows or Finance Executive with wrong menus (e.g. old IDs 2,3,4)
+    $emptyFinanceRows = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='finance' AND designation=''"
+    )->fetch_assoc()['n'];
+    $feRowCount = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access WHERE role='finance' AND designation='Finance Executive'"
+    )->fetch_assoc()['n'];
+
+    if ($financeCount === 0 || $wrongFinance || $missingExpense === 0 || $emptyFinanceRows > 0 || $feRowCount !== 5) {
+        $db->query("DELETE FROM role_menu_access WHERE role='finance'");
+        $db->query("INSERT INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete) VALUES
             ('finance','Finance Manager',  1,  0,1,0,0),
-            ('finance','Finance Manager',  5,  1,1,1,1),
-            ('finance','Finance Manager', 15,  1,1,1,1),
-            ('finance','Finance Manager',  7,  1,1,1,1),
+            ('finance','Finance Manager',  5,  0,1,1,0),
+            ('finance','Finance Manager',  7,  0,1,1,0),
             ('finance','Finance Manager',  8,  0,1,0,0),
+            ('finance','Finance Manager', 15,  0,1,1,0),
+            ('finance','Finance Executive',  1,  0,1,0,0),
             ('finance','Finance Executive',  5,  1,1,0,0),
-            ('finance','Finance Executive', 15,  1,1,0,0),
             ('finance','Finance Executive',  7,  1,1,0,0),
-            ('finance','Finance Executive',  8,  0,1,0,0)
+            ('finance','Finance Executive',  8,  0,1,0,0),
+            ('finance','Finance Executive', 15,  1,1,0,0)
         ");
     }
 
@@ -134,6 +160,21 @@ function ensureRbacTables(mysqli $db): void {
             ('management','', 12,  0,1,0,0),
             ('management','', 13,  0,1,0,0)
         ");
+    }
+
+    // Req 10: Management P&L menu — self-heal on every login
+    // Fix any legacy row that used the old /pl path
+    $db->query("UPDATE menus SET route_path='/dashboard/management/pnl', group_label='Finance', display_order=35
+        WHERE route_path='/dashboard/management/pl'");
+    $db->query("INSERT IGNORE INTO menus (menu_name, route_path, icon_name, group_label, display_order)
+        VALUES ('P&L Report', '/dashboard/management/pnl', 'TrendingUp', 'Finance', 35)");
+    $mgmtPnlCount = (int)$db->query(
+        "SELECT COUNT(*) AS n FROM role_menu_access
+         WHERE role='management' AND menu_id=(SELECT id FROM menus WHERE route_path='/dashboard/management/pnl' LIMIT 1)"
+    )->fetch_assoc()['n'];
+    if ($mgmtPnlCount === 0) {
+        $db->query("INSERT IGNORE INTO role_menu_access (role, designation, menu_id, can_create, can_read, can_update, can_delete)
+            SELECT 'management', '', id, 0, 1, 0, 0 FROM menus WHERE route_path='/dashboard/management/pnl' LIMIT 1");
     }
 }
 
@@ -169,42 +210,32 @@ function ensureContextTables(mysqli $db): void {
 
 // ─── Populate user_companies + user_regions from comma-separated strings ─────
 function ensureUserContext(mysqli $db, int $userId, string $companyIds, string $regionIds): void {
-    $hasCompany = $db->query(
-        "SELECT COUNT(*) AS n FROM user_companies WHERE user_id = $userId"
-    )->fetch_assoc()['n'];
-
-    if ((int)$hasCompany === 0) {
-        if (strtolower(trim($companyIds)) === 'all') {
-            // Grant all active companies
-            $db->query(
-                "INSERT IGNORE INTO user_companies (user_id, company_id)
-                 SELECT $userId, id FROM companies WHERE active = 1"
-            );
-        } else {
-            $ids = array_filter(array_map('trim', explode(',', $companyIds)), 'is_numeric');
-            foreach ($ids as $cid) {
-                $cid = (int)$cid;
-                $db->query("INSERT IGNORE INTO user_companies (user_id, company_id) VALUES ($userId, $cid)");
-            }
+    // Always resync — delete stale rows then re-insert from current users table values
+    $db->query("DELETE FROM user_companies WHERE user_id = $userId");
+    if (strtolower(trim($companyIds)) === 'all') {
+        $db->query(
+            "INSERT IGNORE INTO user_companies (user_id, company_id)
+             SELECT $userId, id FROM companies WHERE active = 1"
+        );
+    } else {
+        $ids = array_filter(array_map('trim', explode(',', $companyIds)), 'is_numeric');
+        foreach ($ids as $cid) {
+            $cid = (int)$cid;
+            $db->query("INSERT INTO user_companies (user_id, company_id) VALUES ($userId, $cid)");
         }
     }
 
-    $hasRegion = $db->query(
-        "SELECT COUNT(*) AS n FROM user_regions WHERE user_id = $userId"
-    )->fetch_assoc()['n'];
-
-    if ((int)$hasRegion === 0) {
-        if (strtolower(trim($regionIds)) === 'all') {
-            $db->query(
-                "INSERT IGNORE INTO user_regions (user_id, region_id)
-                 SELECT $userId, id FROM regions WHERE active = 1"
-            );
-        } else {
-            $rids = array_filter(array_map('trim', explode(',', $regionIds)));
-            foreach ($rids as $rid) {
-                $rid = $db->real_escape_string($rid);
-                $db->query("INSERT IGNORE INTO user_regions (user_id, region_id) VALUES ($userId, '$rid')");
-            }
+    $db->query("DELETE FROM user_regions WHERE user_id = $userId");
+    if (strtolower(trim($regionIds)) === 'all') {
+        $db->query(
+            "INSERT IGNORE INTO user_regions (user_id, region_id)
+             SELECT $userId, id FROM regions WHERE active = 1"
+        );
+    } else {
+        $rids = array_filter(array_map('trim', explode(',', $regionIds)));
+        foreach ($rids as $rid) {
+            $rid = $db->real_escape_string($rid);
+            $db->query("INSERT INTO user_regions (user_id, region_id) VALUES ($userId, '$rid')");
         }
     }
 }
@@ -238,6 +269,23 @@ function fetchAvailableRegions(mysqli $db, int $userId): array {
     $rows = [];
     while ($row = $res->fetch_assoc()) {
         $rows[] = ['id' => $row['region_id'], 'name' => $row['region_name']];
+    }
+    return $rows;
+}
+
+// ─── Fetch regions for Finance Executive — derived from their company allocations ─
+function fetchAvailableRegionsForFE(mysqli $db, int $userId): array {
+    $res = $db->query(
+        "SELECT DISTINCT c.region AS id, r.name
+         FROM user_companies uc
+         JOIN companies c ON c.id = uc.company_id AND c.active = 1
+         JOIN regions r ON r.id = c.region AND r.active = 1
+         WHERE uc.user_id = $userId
+         ORDER BY r.name"
+    );
+    $rows = [];
+    while ($row = $res->fetch_assoc()) {
+        $rows[] = ['id' => $row['id'], 'name' => $row['name']];
     }
     return $rows;
 }
@@ -361,13 +409,28 @@ if ($method === 'POST' && $action === 'list') {
     $allRoles           = fetchUserRoles($db, $userId);
     $permissions        = fetchPermissions($db, $role, $designation);
     $availableCompanies = fetchAvailableCompanies($db, $userId);
-    $availableRegions   = fetchAvailableRegions($db, $userId);
+    $availableRegions   = ($role === 'finance' && $designation === 'Finance Executive')
+        ? fetchAvailableRegionsForFE($db, $userId)
+        : fetchAvailableRegions($db, $userId);
 
-    // Require context selection only when user has more than one region
-    $requiresContextSelection = (count($availableRegions) > 1);
-
-    // Auto-select region when user has exactly one
-    $autoRegionId = (count($availableRegions) === 1) ? $availableRegions[0]['id'] : null;
+    if ($role === 'management') {
+        // Management bypasses context selection — always sees all regions
+        $requiresContextSelection = false;
+        $autoRegionId = 'all';
+    } elseif ($role === 'finance' && $designation === 'Finance Manager') {
+        // Finance Manager bypasses context selection — sees all regions/companies
+        $requiresContextSelection = false;
+        $autoRegionId = null;
+    } elseif ($role === 'finance' && $designation === 'Finance Executive') {
+        // Finance Executive must always pick region + company
+        $requiresContextSelection = true;
+        $autoRegionId = (count($availableRegions) === 1) ? $availableRegions[0]['id'] : null;
+    } else {
+        // Require context selection only when user has more than one region
+        $requiresContextSelection = (count($availableRegions) > 1);
+        // Auto-select region when user has exactly one
+        $autoRegionId = (count($availableRegions) === 1) ? $availableRegions[0]['id'] : null;
+    }
 
     $defaultRoute = '/dashboard';
     if (!empty($permissions)) {

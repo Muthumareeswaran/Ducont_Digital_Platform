@@ -1,8 +1,8 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Navigate } from "react-router-dom";
 import { useApp } from "@/contexts/AppContext";
-import { RegionOption } from "@/lib/api";
-import { BarChart3, Globe2, ArrowRight, Loader2, MapPin } from "lucide-react";
+import { CompanyOption, RegionOption } from "@/lib/api";
+import { BarChart3, Globe2, ArrowRight, Loader2, MapPin, Building2 } from "lucide-react";
 
 const SIDEBAR_BG   = "hsl(222, 60%, 12%)";
 const NAV_END      = "hsl(211, 70%, 35%)";
@@ -14,35 +14,67 @@ interface Props {
 
 export default function ContextSelection({ allowCancel = false }: Props) {
   const {
-    currentUser, availableRegions,
+    role, activeDesignation,
+    currentUser, availableRegions, availableCompanies,
     activeRegionId,
-    switchContext, routePerms,
+    switchContext,
   } = useApp();
   const navigate = useNavigate();
 
-  const [selectedRegion, setSelectedRegion] = useState<string | null>(activeRegionId);
-  const [loading, setLoading]               = useState(false);
-  const [error, setError]                   = useState("");
+  const isFinanceExecutive = role === 'finance' && activeDesignation === 'Finance Executive';
+  const shouldBypass = role === 'management' || (role === 'finance' && activeDesignation === 'Finance Manager');
+
+  // All hooks must be called before any conditional return (Rules of Hooks)
+  const [selectedRegion,  setSelectedRegion]  = useState<string | null>(activeRegionId);
+  const [selectedCompany, setSelectedCompanyState] = useState<CompanyOption | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error,   setError]   = useState("");
+
+  // Management and Finance Manager never need context selection — bypass immediately
+  if (shouldBypass) {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   const showRegionPicker = availableRegions.length > 1;
 
-  // Auto-select if only one region
+  // Companies in the selected region (Finance Executive only)
+  const companiesForRegion: CompanyOption[] = isFinanceExecutive && selectedRegion
+    ? availableCompanies.filter(c => c.region === selectedRegion)
+    : [];
+
+  // Auto-select when only one region
   useEffect(() => {
     if (!showRegionPicker && availableRegions.length === 1) {
       setSelectedRegion(availableRegions[0].id);
     }
   }, [availableRegions, showRegionPicker]);
 
-  const canContinue = selectedRegion !== null;
+  // Reset company when region changes
+  useEffect(() => {
+    setSelectedCompanyState(null);
+  }, [selectedRegion]);
+
+  // Auto-select company when only one available in the selected region
+  useEffect(() => {
+    if (isFinanceExecutive && companiesForRegion.length === 1) {
+      setSelectedCompanyState(companiesForRegion[0]);
+    }
+  }, [companiesForRegion.length, isFinanceExecutive]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const canContinue = isFinanceExecutive
+    ? selectedRegion !== null && selectedCompany !== null
+    : selectedRegion !== null;
 
   const handleContinue = async () => {
     if (!canContinue || !currentUser) return;
     setLoading(true);
     setError("");
     try {
-      await switchContext(selectedRegion!);
-      const defaultRoute = Object.keys(routePerms)[0] ?? "/dashboard";
-      navigate(defaultRoute);
+      // Pass company atomically with the region for Finance Executive so both are
+      // saved to the session in a single call — avoids the race condition where
+      // switchContext saves region+no-company and setActiveCompany saves no-region+company.
+      await switchContext(selectedRegion!, isFinanceExecutive ? selectedCompany : undefined);
+      navigate("/dashboard");
     } catch {
       setError("Failed to set context. Please try again.");
     } finally {
@@ -87,7 +119,9 @@ export default function ContextSelection({ allowCancel = false }: Props) {
           {/* Body */}
           <div className="p-8">
             <p className="text-muted-foreground text-sm mb-8">
-              Please select the region you want to work in. You can switch context any time from the top navigation bar.
+              {isFinanceExecutive
+                ? "Please select your region and company. All data will be scoped to the selected company."
+                : "Please select the region you want to work in. You can switch context any time from the top navigation bar."}
             </p>
 
             {/* Region picker */}
@@ -95,7 +129,7 @@ export default function ContextSelection({ allowCancel = false }: Props) {
               <PickerCard
                 title="Region"
                 icon={<MapPin className="w-4 h-4" />}
-                items={availableRegions.map((r) => ({
+                items={availableRegions.map((r: RegionOption) => ({
                   id: r.id,
                   label: r.name,
                   sub: r.id,
@@ -113,6 +147,42 @@ export default function ContextSelection({ allowCancel = false }: Props) {
                   </div>
                 </div>
               )
+            )}
+
+            {/* Company picker — Finance Executive only, shown after region is chosen */}
+            {isFinanceExecutive && selectedRegion && (
+              <div className="mt-6">
+                {companiesForRegion.length === 0 ? (
+                  <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground flex items-center gap-2">
+                    <Building2 className="w-4 h-4 shrink-0" />
+                    No companies assigned for this region. Contact your administrator.
+                  </div>
+                ) : companiesForRegion.length === 1 ? (
+                  <div className="rounded-xl border border-border bg-muted/30 px-4 py-3 flex items-center gap-3">
+                    <Building2 className="w-4 h-4 text-muted-foreground shrink-0" />
+                    <div>
+                      <p className="text-xs text-muted-foreground">Company</p>
+                      <p className="text-sm font-medium">{companiesForRegion[0].name}</p>
+                      <p className="text-xs text-muted-foreground">{companiesForRegion[0].code}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <PickerCard
+                    title="Company"
+                    icon={<Building2 className="w-4 h-4" />}
+                    items={companiesForRegion.map(c => ({
+                      id:    c.id,
+                      label: c.name,
+                      sub:   `${c.code} · ${c.region}`,
+                    }))}
+                    selected={selectedCompany?.id ?? null}
+                    onSelect={id => {
+                      const co = companiesForRegion.find(c => c.id === id) ?? null;
+                      setSelectedCompanyState(co);
+                    }}
+                  />
+                )}
+              </div>
             )}
 
             {error && (

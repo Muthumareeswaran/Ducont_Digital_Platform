@@ -22,12 +22,14 @@ if ($method === 'GET') {
     $sql = "SELECT e.*,
                    co.name  AS company_name,
                    cu.name  AS customer_name,
+                   em.name  AS employee_name,
                    rc.code  AS expense_code,
                    rc.description AS code_description,
                    rc.category
             FROM expenses e
             LEFT JOIN companies             co ON e.company_id  = co.id
             LEFT JOIN customers             cu ON e.customer_id = cu.id
+            LEFT JOIN employees             em ON e.employee_id = em.id
             LEFT JOIN revenue_expense_codes rc ON e.rev_code_id = rc.id
             WHERE 1=1";
 
@@ -44,6 +46,8 @@ if ($method === 'GET') {
         $sql .= " AND co.region = '$r'";
     }
     if ($uid) $sql .= " AND e.company_id IN (SELECT company_id FROM user_companies WHERE user_id = $uid)";
+    $cid = (int)($_GET['company_id'] ?? 0);
+    if ($cid) $sql .= " AND e.company_id = $cid";
     $sql .= " ORDER BY e.exp_date DESC";
 
     $result = $db->query($sql);
@@ -54,35 +58,37 @@ if ($method === 'GET') {
 
 if ($method === 'POST') {
     $b = getBody();
-    $exp_id     = nextExpId($db);
-    $company_id = (int)($b['company_id']  ?? 0);
-    $rev_code_id= (int)($b['rev_code_id'] ?? 0);
-    $customer_id= $b['customer_id'] ? (int)$b['customer_id'] : null;
-    $amount     = (float)($b['amount']    ?? 0);
-    $exp_date   = $b['exp_date']   ?? date('Y-m-d');
-    $region     = $b['region']     ?? null;
-    $status     = $b['status']     ?? 'Pending';
+    $exp_id      = nextExpId($db);
+    $company_id  = (int)($b['company_id']  ?? 0);
+    $rev_code_id = (int)($b['rev_code_id'] ?? 0);
+    $customer_id = $b['customer_id'] ? (int)$b['customer_id'] : null;
+    $employee_id = $b['employee_id'] ? (int)$b['employee_id'] : null;
+    $amount      = (float)($b['amount']    ?? 0);
+    $exp_date    = $b['exp_date']   ?? date('Y-m-d');
+    $region      = $b['region']     ?? null;
+    $status      = $b['status']     ?? 'Pending';
 
     $stmt = $db->prepare(
-        "INSERT INTO expenses (exp_id, company_id, rev_code_id, customer_id, amount, exp_date, region, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO expenses (exp_id, company_id, rev_code_id, customer_id, employee_id, amount, exp_date, region, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
-    $stmt->bind_param("siiidsss", $exp_id, $company_id, $rev_code_id, $customer_id, $amount, $exp_date, $region, $status);
+    $stmt->bind_param("siiidssss", $exp_id, $company_id, $rev_code_id, $customer_id, $employee_id, $amount, $exp_date, $region, $status);
     $stmt->execute();
     success(['id' => $db->insert_id, 'exp_id' => $exp_id], 201);
 }
 
 if ($method === 'PUT' && $id) {
     $b = getBody();
-    $company_id = (int)($b['company_id']  ?? 0);
-    $rev_code_id= (int)($b['rev_code_id'] ?? 0);
-    $customer_id= $b['customer_id'] ? (int)$b['customer_id'] : null;
-    $amount     = (float)($b['amount']    ?? 0);
+    $company_id  = (int)($b['company_id']  ?? 0);
+    $rev_code_id = (int)($b['rev_code_id'] ?? 0);
+    $customer_id = $b['customer_id'] ? (int)$b['customer_id'] : null;
+    $employee_id = $b['employee_id'] ? (int)$b['employee_id'] : null;
+    $amount      = (float)($b['amount']    ?? 0);
 
     $stmt = $db->prepare(
-        "UPDATE expenses SET company_id=?, rev_code_id=?, customer_id=?, amount=?, exp_date=?, region=?, status=? WHERE id=?"
+        "UPDATE expenses SET company_id=?, rev_code_id=?, customer_id=?, employee_id=?, amount=?, exp_date=?, region=?, status=? WHERE id=?"
     );
-    $stmt->bind_param("iiidsssi", $company_id, $rev_code_id, $customer_id, $amount, $b['exp_date'], $b['region'], $b['status'], $id);
+    $stmt->bind_param("iiiidsssi", $company_id, $rev_code_id, $customer_id, $employee_id, $amount, $b['exp_date'], $b['region'], $b['status'], $id);
     $stmt->execute();
     success(['updated' => $stmt->affected_rows]);
 }

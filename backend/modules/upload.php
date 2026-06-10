@@ -179,46 +179,9 @@ function classifyColumns(array $firstRow): array {
     return ['month' => $monthCols, 'meta' => $metaCols];
 }
 
-// Aggregate financial_entries into financial_data for a given company/lob/period
-function aggregateToFinancialData($db, $cid, $lob, $fy, $mon, $currency, $logId) {
-    $el = $db->real_escape_string($lob);
-
-    // Sum revenue entries
-    $rev = 0;
-    $r = $db->query("SELECT COALESCE(SUM(amount),0) AS s FROM financial_entries
-                     WHERE company_id=$cid AND lob='$el' AND fy_year=$fy AND month=$mon AND entry_type='revenue'");
-    if ($r && $row = $r->fetch_assoc()) $rev = (float)$row['s'];
-
-    // Sum cost of sales
-    $cos = 0;
-    $r = $db->query("SELECT COALESCE(SUM(amount),0) AS s FROM financial_entries
-                     WHERE company_id=$cid AND lob='$el' AND fy_year=$fy AND month=$mon
-                       AND entry_type='expense' AND category='Cost of Sales'");
-    if ($r && $row = $r->fetch_assoc()) $cos = (float)$row['s'];
-
-    // Sum SG&A
-    $sga = 0;
-    $r = $db->query("SELECT COALESCE(SUM(amount),0) AS s FROM financial_entries
-                     WHERE company_id=$cid AND lob='$el' AND fy_year=$fy AND month=$mon
-                       AND entry_type='expense' AND category='SG&A'");
-    if ($r && $row = $r->fetch_assoc()) $sga = (float)$row['s'];
-
-    $gp = $rev - $cos;
-    $nm = $gp - $sga;
-    $ec = $db->real_escape_string($currency);
-
-    $db->query("DELETE FROM financial_data
-                WHERE company_id=$cid AND lob='$el' AND fy_year=$fy AND month=$mon");
-
-    if ($rev > 0 || $cos > 0 || $sga > 0) {
-        $db->query("INSERT INTO financial_data
-                    (company_id,lob,fy_year,month,revenue,cost_of_sales,gross_profit,sg_and_a,net_margin,currency)
-                    VALUES ($cid,'$el',$fy,$mon,$rev,$cos,$gp,$sga,$nm,'$ec')");
-    }
-}
 
 // ─── Module: Horizontal monthly format (Revenue Register, Cost Report) ───
-// Parses rows where months are columns; stores into financial_entries + aggregates to financial_data
+// Parses rows where months are columns; stores line items into financial_entries
 function processHorizontalEntries($db, &$inserted, &$errors, $rows, $entryType, $defaultCategory, $company, $currency, $logId) {
     if (empty($rows)) return;
 
@@ -289,64 +252,18 @@ function processHorizontalEntries($db, &$inserted, &$errors, $rows, $entryType, 
         }
     }
 
-    // Re-aggregate financial_data for affected periods
-    foreach ($toAggregate as $key => $args) {
-        aggregateToFinancialData($db, $args[0], $args[1], $args[2], $args[3], $args[4], $logId);
-    }
+    // Uploaded entries are stored in financial_entries — no further aggregation needed
 }
 
 // ─── Module handlers ──────────────────────────────────────────
 
 switch ($module) {
 
-    // ── Financial Data (P&L) — vertical format ────────────────
-    // Simple row-per-period format: Company,LOB,Period,Revenue,CostOfSales,...
+    // ── Financial Data (P&L) — no longer supported ───────────────
     case 'financial-data':
-        // Detect if file is actually a horizontal-format template (month columns instead of Period)
-        $hasMonthlyCols = false;
-        if (!empty($rows)) {
-            $monthPattern = '/^(Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Jan|Feb|Mar)[-\s]\d{2}$/i';
-            foreach (array_keys($rows[0]) as $col) {
-                if (preg_match($monthPattern, trim($col))) { $hasMonthlyCols = true; break; }
-            }
-        }
-        if ($hasMonthlyCols) {
-            $errors[] = "Wrong module selected. This file has monthly columns (Apr-25, May-25…) — please use 'Revenue Register', 'Cost Report', or 'Manpower Costs' module instead of 'Financial Data (P&L Aggregated)'.";
-            break;
-        }
-
-        $stmt = $db->prepare(
-            "INSERT INTO financial_data
-             (company_id,lob,fy_year,month,revenue,cost_of_sales,gross_profit,sg_and_a,net_margin,headcount,currency)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-        );
-        if (!$stmt) { $errors[] = "DB prepare failed for financial_data: " . $db->error; break; }
-        foreach ($rows as $i => $row) {
-            $companyCode = v($row, 'Company', 'company') ?: $company;
-            $cid = findCompanyId($db, $companyCode);
-            if (!$cid) { $errors[] = "Row ".($i+1).": Company '$companyCode' not found"; continue; }
-
-            $periodStr = v($row, 'Period', 'period') ?: $period;
-            $p = parsePeriod($periodStr);
-            if (!$p) { $errors[] = "Row ".($i+1).": Invalid period '$periodStr' — expected format: 'Apr 2025' or '2025-04'"; continue; }
-
-            $lob      = v($row, 'LOB', 'lob');
-            $revenue  = (float)(v($row, 'Revenue', 'revenue') ?: 0);
-            $cos      = (float)(v($row, 'CostOfSales', 'cost_of_sales', 'COS') ?: 0);
-            $gp       = (float)(v($row, 'GrossProfit', 'gross_profit', 'GP') ?: $revenue - $cos);
-            $sga      = (float)(v($row, 'SGA', 'sg_and_a') ?: 0);
-            $nm       = (float)(v($row, 'NetMargin', 'net_margin', 'NM') ?: $gp - $sga);
-            $hc       = (int)(v($row, 'Headcount', 'headcount') ?: 0);
-            $currency = v($row, 'Currency', 'currency') ?: 'USD';
-            $fy  = $p['fy_year'];
-            $mon = $p['month'];
-
-            $el = $db->real_escape_string($lob);
-            $db->query("DELETE FROM financial_data WHERE company_id=$cid AND lob='$el' AND fy_year=$fy AND month=$mon");
-
-            $stmt->bind_param("isiidddddis", $cid, $lob, $fy, $mon, $revenue, $cos, $gp, $sga, $nm, $hc, $currency);
-            $stmt->execute() ? $inserted++ : ($errors[] = "Row ".($i+1).": ".$stmt->error);
-        }
+        $errors[] = "The 'Financial Data (P&L Aggregated)' upload module is no longer supported. "
+                  . "Please use 'Revenue Register' to upload revenue, 'Cost Report' or 'Manpower Costs' to upload expenses, "
+                  . "or 'Invoice Data' to upload invoices directly.";
         break;
 
     // ── Revenue Register — horizontal monthly format ──────────
@@ -409,7 +326,7 @@ switch ($module) {
                 $toAgg[$cid.'|'.$lob.'|'.$fy.'|'.$mon.'|'.$curr] = [$cid,$lob,$fy,$mon,$curr];
             }
         }
-        foreach ($toAgg as $args) aggregateToFinancialData($db, $args[0],$args[1],$args[2],$args[3],$args[4],0);
+        // Uploaded entries are stored in financial_entries — no further aggregation needed
         break;
 
     // ── Invoice Data — tabular format ─────────────────────────

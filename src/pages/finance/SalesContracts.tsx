@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { contractsApi, companiesApi, customersApi, type Contract } from "@/lib/api";
 import { useApp } from "@/contexts/AppContext";
 import { useLookups } from "@/hooks/useLookups";
+import { useToast } from "@/hooks/use-toast";
 
 const STATUSES = ["active", "expired", "draft"];
 
@@ -37,7 +38,9 @@ const statusColor = (s: string) => ({
 
 export default function SalesContracts() {
   const qc = useQueryClient();
-  const { activeRegionId, currentUser } = useApp();
+  const { toast } = useToast();
+  const { activeRegionId, activeCompanyId, currentUser, getPermissions } = useApp();
+  const perm = getPermissions("/dashboard/finance/contracts");
   const lookups = useLookups();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
@@ -47,18 +50,20 @@ export default function SalesContracts() {
   const { data: companies = [] } = useQuery({ queryKey: ["companies", activeRegionId, currentUser?.id], queryFn: () => companiesApi.list('', activeRegionId ?? '', currentUser?.id ?? 0) });
   const { data: customers = [] } = useQuery({ queryKey: ["customers", activeRegionId], queryFn: () => customersApi.list('', activeRegionId ?? '') });
   const { data = [], isLoading } = useQuery({
-    queryKey: ["contracts", search, activeRegionId, currentUser?.id],
-    queryFn: () => contractsApi.list(search, activeRegionId ?? '', currentUser?.id ?? 0),
+    queryKey: ["contracts", search, activeRegionId, currentUser?.id, activeCompanyId],
+    queryFn: () => contractsApi.list(search, activeRegionId ?? '', currentUser?.id ?? 0, activeCompanyId ?? 0),
   });
 
   const createMutation = useMutation({
     mutationFn: (d: Omit<Contract, "id" | "company_name" | "customer_name">) => contractsApi.create(d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["contracts"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["contracts"] }); setOpen(false); toast({ title: "Contract created successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to create contract", description: e.message, variant: "destructive" }),
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, d }: { id: number; d: Partial<Contract> }) => contractsApi.update(id, d),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["contracts"] }); setOpen(false); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["contracts"] }); setOpen(false); toast({ title: "Contract updated successfully" }); },
+    onError: (e: Error) => toast({ title: "Failed to update contract", description: e.message, variant: "destructive" }),
   });
 
   const openAdd = () => { setEditing(null); setForm(emptyForm); setOpen(true); };
@@ -83,9 +88,9 @@ export default function SalesContracts() {
           <h1 className="text-2xl font-bold">Sales Contracts</h1>
           <p className="text-muted-foreground text-sm">AMC and license agreements — period based</p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>
-          <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />New Contract</Button>
+        <div className="flex gap-2 items-center">
+          {perm.can_create && <Button variant="outline" size="sm"><Upload className="w-4 h-4 mr-2" />Mass Upload</Button>}
+          {perm.can_create && <Button size="sm" onClick={openAdd}><Plus className="w-4 h-4 mr-2" />New Contract</Button>}
         </div>
       </div>
 
@@ -122,7 +127,14 @@ export default function SalesContracts() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.map((c) => (
+                {data.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={8} className="text-center py-12 text-muted-foreground">
+                      <p className="font-medium">No contracts found</p>
+                      <p className="text-xs mt-1">Add a contract to get started</p>
+                    </TableCell>
+                  </TableRow>
+                ) : data.map((c) => (
                   <TableRow key={c.id}>
                     <TableCell className="font-mono text-sm font-medium">{c.contract_no}</TableCell>
                     <TableCell>{c.customer_name}</TableCell>

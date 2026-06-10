@@ -51,6 +51,8 @@ if ($method === 'GET') {
         $sql .= " AND co.region = '$r'";
     }
     if ($uid) $sql .= " AND i.company_id IN (SELECT company_id FROM user_companies WHERE user_id = $uid)";
+    $cid = (int)($_GET['company_id'] ?? 0);
+    if ($cid) $sql .= " AND i.company_id = $cid";
     $sql .= " ORDER BY i.invoice_date DESC";
     $result = $db->query($sql);
     $rows = [];
